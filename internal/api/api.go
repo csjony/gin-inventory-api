@@ -1,0 +1,272 @@
+// Package api exposes the inventory over HTTP with Gin.
+package api
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/getsentry/sentry-go"
+	sentrygin "github.com/getsentry/sentry-go/gin"
+	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/csjony/gin-inventory-api/internal/inventory"
+)
+
+type Server struct {
+	store  *inventory.Store
+	logger *slog.Logger
+}
+
+// NewRouter builds the HTTP handler. With sentryEnabled, panics and server errors are sent
+// to Sentry with the request attached.
+func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool) *gin.Engine {
+	s := &Server{store: store, logger: logger}
+	r := gin.New()
+	r.Use(requestID(), accessLog(logger))
+	if sentryEnabled {
+		r.Use(sentrygin.New(sentrygin.Options{Repanic: true}))
+	}
+	r.Use(gin.CustomRecovery(func(c *gin.Context, _ any) {
+		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}))
+
+	r.GET("/healthz", s.health)
+
+	v1 := r.Group("/v1")
+	v1.POST("/products", s.createProduct)
+	v1.GET("/products", s.listProducts)
+	v1.GET("/products/:id", s.getProduct)
+	v1.PATCH("/products/:id", s.updateProduct)
+	v1.POST("/products/:id/stock", s.adjustStock)
+	v1.GET("/products/:id/movements", s.movements)
+	v1.POST("/orders", s.placeOrder)
+	v1.GET("/orders/:id", s.getOrder)
+	return r
+}
+
+func (s *Server) health(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.Ping(ctx); err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+type createProductBody struct {
+	SKU        string `json:"sku" binding:"required,max=64"`
+	Name       string `json:"name" binding:"required,max=200"`
+	PriceCents int64  `json:"price_cents" binding:"min=0"`
+	Stock      int64  `json:"stock" binding:"min=0"`
+}
+
+func (s *Server) createProduct(c *gin.Context) {
+	var body createProductBody
+	if !bind(c, &body) {
+		return
+	}
+	p, err := s.store.CreateProduct(c.Request.Context(), inventory.NewProduct(body))
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, p)
+}
+
+func (s *Server) listProducts(c *gin.Context) {
+	limit := int64(50)
+	if raw := c.Query("limit"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 1 || n > 200 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 200"})
+			return
+		}
+		limit = n
+	}
+	var after *bson.ObjectID
+	if raw := c.Query("after"); raw != "" {
+		id, err := bson.ObjectIDFromHex(raw)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "after must be a product id"})
+			return
+		}
+		after = &id
+	}
+
+	products, err := s.store.ListProducts(c.Request.Context(), after, limit)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	resp := gin.H{"data": products, "next": nil}
+	if int64(len(products)) == limit {
+		resp["next"] = products[len(products)-1].ID.Hex()
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func (s *Server) getProduct(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	p, err := s.store.GetProduct(c.Request.Context(), id)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, p)
+}
+
+type updateProductBody struct {
+	Version    int64   `json:"version" binding:"required,min=1"`
+	Name       *string `json:"name" binding:"omitempty,max=200"`
+	PriceCents *int64  `json:"price_cents"`
+}
+
+func (s *Server) updateProduct(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var body updateProductBody
+	if !bind(c, &body) {
+		return
+	}
+	p, err := s.store.UpdateProduct(c.Request.Context(), id, body.Version,
+		inventory.ProductChanges{Name: body.Name, PriceCents: body.PriceCents})
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, p)
+}
+
+type adjustStockBody struct {
+	Delta  int64  `json:"delta" binding:"required"`
+	Reason string `json:"reason" binding:"required,max=200"`
+}
+
+func (s *Server) adjustStock(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	var body adjustStockBody
+	if !bind(c, &body) {
+		return
+	}
+	p, err := s.store.AdjustStock(c.Request.Context(), id, body.Delta, body.Reason)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, p)
+}
+
+func (s *Server) movements(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	m, err := s.store.Movements(c.Request.Context(), id, 100)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": m})
+}
+
+type orderBody struct {
+	CustomerEmail string `json:"customer_email" binding:"required,email,max=254"`
+	Items         []struct {
+		ProductID string `json:"product_id" binding:"required"`
+		Quantity  int64  `json:"quantity" binding:"required,min=1"`
+	} `json:"items" binding:"required,min=1,max=100,dive"`
+}
+
+func (s *Server) placeOrder(c *gin.Context) {
+	var body orderBody
+	if !bind(c, &body) {
+		return
+	}
+	items := make([]inventory.OrderItem, 0, len(body.Items))
+	for _, it := range body.Items {
+		id, err := bson.ObjectIDFromHex(it.ProductID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "product_id must be a product id"})
+			return
+		}
+		items = append(items, inventory.OrderItem{ProductID: id, Quantity: it.Quantity})
+	}
+
+	order, err := s.store.PlaceOrder(c.Request.Context(), c.GetHeader("Idempotency-Key"), body.CustomerEmail, items)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, order)
+}
+
+func (s *Server) getOrder(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	o, err := s.store.GetOrder(c.Request.Context(), id)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, o)
+}
+
+// fail maps domain errors to status codes. Anything unexpected is a 500, logged and sent to Sentry.
+func (s *Server) fail(c *gin.Context, err error) {
+	var short *inventory.InsufficientStockError
+	var invalid *inventory.ValidationError
+	switch {
+	case errors.As(err, &short):
+		c.JSON(http.StatusConflict, gin.H{
+			"error": short.Error(), "sku": short.SKU, "requested": short.Requested, "available": short.Available,
+		})
+	case errors.As(err, &invalid):
+		c.JSON(http.StatusBadRequest, gin.H{"error": invalid.Msg})
+	case errors.Is(err, inventory.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+	case errors.Is(err, inventory.ErrDuplicateSKU), errors.Is(err, inventory.ErrVersionClash),
+		errors.Is(err, inventory.ErrIdempotencyKeyReused):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	default:
+		s.logger.Error("request failed", "request_id", c.GetString("request_id"), "error", err)
+		if hub := sentrygin.GetHubFromContext(c); hub != nil {
+			hub.CaptureException(err)
+		} else {
+			sentry.CaptureException(err)
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	}
+}
+
+func bind(c *gin.Context, dst any) bool {
+	if err := c.ShouldBindJSON(dst); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body", "detail": err.Error()})
+		return false
+	}
+	return true
+}
+
+func pathID(c *gin.Context) (bson.ObjectID, bool) {
+	id, err := bson.ObjectIDFromHex(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+		return id, false
+	}
+	return id, true
+}
