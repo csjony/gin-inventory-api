@@ -105,3 +105,23 @@ func TestRequestIDAndHealth(t *testing.T) {
 		t.Fatalf("health: %d, request id %q", rec.Code, rec.Header().Get("X-Request-Id"))
 	}
 }
+
+func TestWebAppAndOrderList(t *testing.T) {
+	h := newServer(t)
+	req := httptest.NewRequest("GET", "/", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("Stockroom")) {
+		t.Fatalf("GET /: %d", rec.Code)
+	}
+	if code, body := do(t, h, "GET", "/config", nil); code != http.StatusOK || body["demo"] != false {
+		t.Fatalf("GET /config: %d %v", code, body)
+	}
+	code, body := do(t, h, "GET", "/v1/orders", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/orders: %d", code)
+	}
+	if list, ok := body["data"].([]any); !ok || len(list) != 0 {
+		t.Fatalf("orders: %v", body["data"])
+	}
+}

@@ -339,3 +339,33 @@ func (s *Store) inTransaction(ctx context.Context, fn func(ctx context.Context) 
 	})
 	return err
 }
+
+// ListOrders returns the most recent orders, newest first, with emails decrypted.
+func (s *Store) ListOrders(ctx context.Context, limit int64) ([]Order, error) {
+	cur, err := s.orders.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{Key: "_id", Value: -1}}).SetLimit(limit))
+	if err != nil {
+		return nil, err
+	}
+	orders := []Order{}
+	if err := cur.All(ctx, &orders); err != nil {
+		return nil, err
+	}
+	for i := range orders {
+		email, err := s.cipher.Decrypt(orders[i].EmailSealed, orders[i].ID[:])
+		if err != nil {
+			return nil, fmt.Errorf("order %s: %w", orders[i].ID.Hex(), err)
+		}
+		orders[i].CustomerEmail = string(email)
+	}
+	return orders, nil
+}
+
+// DeleteEverything empties the store. Only the public demo calls it, to start over.
+func (s *Store) DeleteEverything(ctx context.Context) error {
+	for _, c := range []*mongo.Collection{s.products, s.movements, s.orders} {
+		if _, err := c.DeleteMany(ctx, bson.M{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

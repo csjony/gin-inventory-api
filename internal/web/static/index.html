@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockroom: inventory and orders</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23b45309'/%3E%3Cpath d='M8 13l8-5 8 5v10H8z' stroke='white' stroke-width='2' fill='none' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div id="demo-banner" class="demo-banner" hidden>Public demo of a made-up coffee shop. The stock starts over whenever the server restarts. <a href="https://github.com/csjony/gin-inventory-api">Source on GitHub</a></div>
+<header class="top"><div class="wrap">
+  <span class="brand"><span class="mark">▤</span> Stockroom</span>
+  <span class="muted small">Go, Gin and MongoDB</span>
+</div></header>
+<main class="wrap">
+  <div class="grid">
+    <section class="card">
+      <h2>Products</h2>
+      <table id="products"><thead><tr><th>SKU</th><th>Product</th><th class="num">Price</th><th class="num">In stock</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+    <section class="card">
+      <h2>Place an order</h2>
+      <form id="order-form">
+        <div class="two">
+          <label>Product <select id="o-product"></select></label>
+          <label>Quantity <input id="o-qty" type="number" min="1" value="1" required></label>
+        </div>
+        <label>Customer email <input id="o-email" type="email" value="alex@example.com" required></label>
+        <button class="primary">Place order</button>
+      </form>
+      <div id="o-result" class="result" hidden></div>
+      <h2 style="margin-top:20px">Rush test</h2>
+      <p class="muted small">30 customers try to buy the last kettles at the same moment. Stock is taken with one conditional update per order, so it can never go below zero.</p>
+      <button id="rush" type="button">Run the rush</button>
+      <div id="rush-result" class="result" hidden></div>
+    </section>
+  </div>
+  <div class="grid">
+    <section class="card">
+      <h2 id="mv-title">Stock history</h2>
+      <table id="movements"><thead><tr><th>When</th><th>Why</th><th class="num">Change</th></tr></thead><tbody></tbody></table>
+    </section>
+    <section class="card">
+      <h2>Recent orders</h2>
+      <p class="muted small">Customer emails are stored encrypted (AES-256-GCM) and only decrypted when an order is read.</p>
+      <table id="orders"><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th class="num">Total</th></tr></thead><tbody></tbody></table>
+    </section>
+  </div>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

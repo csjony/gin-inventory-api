@@ -15,17 +15,28 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/csjony/gin-inventory-api/internal/inventory"
+	"github.com/csjony/gin-inventory-api/internal/web"
 )
 
 type Server struct {
 	store  *inventory.Store
 	logger *slog.Logger
+	demo   bool
 }
+
+// Option changes what the router offers beyond the API.
+type Option func(*Server)
+
+// WithDemo marks the public demo, so the web app can say the data is made up.
+func WithDemo(on bool) Option { return func(s *Server) { s.demo = on } }
 
 // NewRouter builds the HTTP handler. With sentryEnabled, panics and server errors are sent
 // to Sentry with the request attached.
-func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool) *gin.Engine {
+func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool, opts ...Option) *gin.Engine {
 	s := &Server{store: store, logger: logger}
+	for _, o := range opts {
+		o(s)
+	}
 	r := gin.New()
 	r.Use(requestID(), accessLog(logger))
 	if sentryEnabled {
@@ -36,6 +47,10 @@ func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool) 
 	}))
 
 	r.GET("/healthz", s.health)
+	r.GET("/config", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"demo": s.demo}) })
+	// A small web app on top of the API, served from files embedded in the binary.
+	r.GET("/", func(c *gin.Context) { c.FileFromFS("/", http.FS(web.FS)) })
+	r.StaticFS("/static", http.FS(web.FS))
 
 	v1 := r.Group("/v1")
 	v1.POST("/products", s.createProduct)
@@ -45,6 +60,7 @@ func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool) 
 	v1.POST("/products/:id/stock", s.adjustStock)
 	v1.GET("/products/:id/movements", s.movements)
 	v1.POST("/orders", s.placeOrder)
+	v1.GET("/orders", s.listOrders)
 	v1.GET("/orders/:id", s.getOrder)
 	return r
 }
@@ -212,6 +228,15 @@ func (s *Server) placeOrder(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, order)
+}
+
+func (s *Server) listOrders(c *gin.Context) {
+	orders, err := s.store.ListOrders(c.Request.Context(), 50)
+	if err != nil {
+		s.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": orders})
 }
 
 func (s *Server) getOrder(c *gin.Context) {

@@ -4,6 +4,16 @@ An inventory and orders API in Go, built on [Gin](https://gin-gonic.com) and Mon
 
 > Portfolio project, built with AI-assisted engineering.
 
+## Demo
+
+**[See it working](https://csjony.github.io/gin-inventory-api/)**: screenshots taken by CI from the running server.
+
+![30 orders for the last 3 kettles](https://csjony.github.io/gin-inventory-api/shots/rush.png)
+
+The server also serves **Stockroom**, a small web app at `/` (plain JavaScript, embedded in the binary with `go:embed`): products and stock, a restock button, an order form, the stock history of each product, recent orders, and a rush test that sends 30 orders for the last few kettles at the same moment.
+
+With `INVENTORY_DEMO=true` the server empties its database and loads a made-up coffee shop at every start. Hosted, it runs against a free MongoDB Atlas cluster, which is a replica set and so supports the transactions.
+
 ## What it shows
 
 - **Stock that can't go negative.** Every removal is a conditional update that only matches while enough stock is left, so two buyers can't both take the last unit. A test fires 40 orders at a product with 10 in stock and checks that exactly 10 succeed.
@@ -26,6 +36,7 @@ An inventory and orders API in Go, built on [Gin](https://gin-gonic.com) and Mon
 | POST | `/v1/products/{id}/stock` | Add or remove stock (`delta`, `reason`) |
 | GET | `/v1/products/{id}/movements` | Latest stock changes |
 | POST | `/v1/orders` | Place an order (`customer_email`, `items`), with an `Idempotency-Key` header |
+| GET | `/v1/orders` | The 50 most recent orders |
 | GET | `/v1/orders/{id}` | One order |
 | GET | `/healthz` | Database reachable? |
 
@@ -61,5 +72,7 @@ cmd/server/            startup, config, graceful shutdown, Sentry
 internal/api/          Gin routes, request ids, access logs, error mapping
 internal/inventory/    products, stock, orders and the rules that keep them right
 internal/fieldcrypt/   AES-256-GCM field encryption
+internal/demo/         the made-up shop for the public demo
+internal/web/          the browser app, embedded in the binary
 internal/testmongo/    a fresh database per test
 ```

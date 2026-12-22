@@ -16,6 +16,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 
 	"github.com/csjony/gin-inventory-api/internal/api"
+	"github.com/csjony/gin-inventory-api/internal/demo"
 	"github.com/csjony/gin-inventory-api/internal/fieldcrypt"
 	"github.com/csjony/gin-inventory-api/internal/inventory"
 )
@@ -63,10 +64,17 @@ func run(logger *slog.Logger) error {
 	if err := store.EnsureIndexes(startCtx); err != nil {
 		return err
 	}
+	isDemo := os.Getenv("INVENTORY_DEMO") == "true"
+	if isDemo {
+		if err := demo.Seed(startCtx, store); err != nil {
+			return err
+		}
+		logger.Info("demo shop loaded")
+	}
 
 	srv := &http.Server{
 		Addr:              ":" + env("PORT", "8080"),
-		Handler:           api.NewRouter(store, logger, sentryEnabled),
+		Handler:           api.NewRouter(store, logger, sentryEnabled, api.WithDemo(isDemo)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
