@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stockroom: inventory, orders and purchasing in Go, Gin and MongoDB</title>
+<meta name="description" content="An inventory system in Go, Gin and MongoDB: stock that never goes negative under load, transactions, purchase orders and receiving, order fulfilment, stock counts, reports and encrypted customer emails.">
+<link rel="stylesheet" href="demo.css">
+<style>
+  .points { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; margin: 24px 0 4px; padding: 0; list-style: none; }
+  .points li { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px 16px; font-size: 14px; color: #4b5563; }
+  .points b { display: block; color: #111827; margin-bottom: 3px; }
+  .shots img { border-radius: 10px; }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="./">Stockroom <small>gin-inventory-api</small></a>
+  <nav><a href="https://github.com/csjony/gin-inventory-api">Source on GitHub</a></nav>
+</div></header>
+<main class="wrap">
+  <section class="hero">
+    <h1>Stock that stays right, from the supplier to the customer.</h1>
+    <p>Stockroom runs the back room of a shop: what's on the shelves, what's selling, what to reorder, what's on the way and what to pack. It's a Go service on Gin and MongoDB, and the demo is a made-up coffee roaster with 90 days of orders, deliveries and stock counts.</p>
+    <p id="live" style="margin-top:18px" hidden><a id="live-link" href="#"><button class="primary" type="button">Open the live app</button></a>
+      <span class="muted" style="font-size:13px;margin-left:8px">No sign-in needed. The free server sleeps when idle, so the first visit can take about a minute.</span></p>
+    <div class="chips"><span class="chip">Go</span><span class="chip">Gin</span><span class="chip">MongoDB transactions</span><span class="chip">Aggregation pipelines</span><span class="chip">AES-256-GCM field encryption</span><span class="chip">Sentry</span><span class="chip">Docker</span></div>
+    <ul class="points">
+      <li><b>Never oversold</b>Every take is a conditional update, and an order takes all its lines or none in one transaction.</li>
+      <li><b>Purchasing</b>Reorder suggestions that count what's already on the way, purchase orders, and deliveries booked in part or in full.</li>
+      <li><b>A full history</b>Each change to stock writes its reason and the level after it, so a 60-day chart rebuilds from the records.</li>
+      <li><b>Retry-safe</b>Orders need an Idempotency-Key; a retried request returns the first order, not a second one.</li>
+    </ul>
+  </section>
+  <section>
+    <div class="shots">
+      <figure><img src="shots/overview.png" alt="Overview"><figcaption>Sales and margin for 30 days, stock value, and what needs attention: a sold-out kettle, a late delivery, orders to pack</figcaption></figure>
+      <figure><img src="shots/stock.png" alt="Stock"><figcaption>Every product against its reorder point, with how many days it lasts at the current pace and what's on order</figcaption></figure>
+      <figure><img src="shots/product.png" alt="One product's history"><figcaption>One product: 60 days of stock rebuilt from its history, with each delivery, sale and count</figcaption></figure>
+      <figure><img src="shots/purchasing.png" alt="Purchasing"><figcaption>Reorder suggestions grouped by supplier, ready to send, and every purchase order with what has arrived</figcaption></figure>
+      <figure><img src="shots/purchase-order.png" alt="A part-received purchase order"><figcaption>A delivery that came in short: book in what arrived, and the rest stays on order</figcaption></figure>
+      <figure><img src="shots/orders.png" alt="Orders to pack"><figcaption>Orders to pack and ship, from the online shop, the café counter and wholesale customers</figcaption></figure>
+      <figure><img src="shots/order.png" alt="One order"><figcaption>One order through placed, packed and shipped; cancelling puts the stock back in the same transaction</figcaption></figure>
+      <figure><img src="shots/lab.png" alt="The concurrency lab"><figcaption>30 orders for the last 3 grinders at once: exactly 3 succeed. The same order sent twice is taken once</figcaption></figure>
+      <figure><img src="shots/suppliers.png" alt="Suppliers"><figcaption>Suppliers with their delivery times, open orders and how often they deliver on time</figcaption></figure>
+    </div>
+  </section>
+</main>
+<footer class="wrap">Stockroom (gin-inventory-api) is a portfolio project by Md. Jamshedul Hoque, built with AI-assisted engineering.</footer>
+<script>
+  fetch('live.json').then((r) => r.ok ? r.json() : null).then((c) => {
+    if (c && c.url) { document.getElementById('live-link').href = c.url; document.getElementById('live').hidden = false; }
+  }).catch(() => {});
+</script>
+</body>
+</html>
