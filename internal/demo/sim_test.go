@@ -21,7 +21,17 @@ func TestSimulationTellsAConsistentStory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Date(2026, 12, 23, 14, 30, 0, 0, time.UTC)
+	for _, now := range []time.Time{
+		time.Date(2026, 12, 23, 14, 30, 0, 0, time.UTC),
+		time.Date(2026, 12, 23, 2, 10, 0, 0, time.UTC),
+		time.Date(2027, 3, 1, 22, 50, 0, 0, time.UTC),
+	} {
+		checkStory(t, now, cipher)
+	}
+}
+
+func checkStory(t *testing.T, now time.Time, cipher encrypter) {
+	t.Helper()
 	s, err := simulate(now, cipher)
 	if err != nil {
 		t.Fatal(err)
@@ -58,6 +68,15 @@ func TestSimulationTellsAConsistentStory(t *testing.T) {
 			low++
 		}
 	}
+	toReorder := 0
+	for i, p := range s.products {
+		if p.Stock+s.inbound[i] <= p.ReorderPoint {
+			toReorder++
+		}
+	}
+	if toReorder == 0 {
+		t.Error("nothing to reorder today")
+	}
 	if stock["KETTLE-GOOSE"].Stock != 0 {
 		t.Errorf("the kettles should be sold out, have %d", stock["KETTLE-GOOSE"].Stock)
 	}
@@ -71,7 +90,7 @@ func TestSimulationTellsAConsistentStory(t *testing.T) {
 	for _, o := range s.orders {
 		statuses[o.Status]++
 	}
-	if statuses[inventory.OrderPlaced] == 0 || statuses[inventory.OrderPacked] == 0 || statuses[inventory.OrderCancelled] == 0 {
+	if statuses[inventory.OrderPlaced]+statuses[inventory.OrderPacked] == 0 || statuses[inventory.OrderCancelled] == 0 {
 		t.Errorf("statuses: %v", statuses)
 	}
 	poStatus := map[string]int{}

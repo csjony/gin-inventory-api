@@ -87,6 +87,8 @@ type sim struct {
 	manual map[bson.ObjectID]bool
 	// cancels are orders a customer cancels a few hours after placing them.
 	cancels []cancel
+	cipher  encrypter
+	now     time.Time
 }
 
 type event struct {
@@ -158,7 +160,7 @@ type encrypter interface {
 func simulate(now time.Time, cipher encrypter) (*sim, error) {
 	now = now.UTC().Truncate(time.Millisecond)
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(days - 1))
-	s := &sim{rng: rand.New(rand.NewPCG(2026, 12)), inbound: map[int]int64{}, late: map[bson.ObjectID]int{}, manual: map[bson.ObjectID]bool{}}
+	s := &sim{rng: rand.New(rand.NewPCG(2026, 12)), inbound: map[int]int64{}, late: map[bson.ObjectID]int{}, manual: map[bson.ObjectID]bool{}, cipher: cipher, now: now}
 
 	for i, sup := range suppliers {
 		created := start.AddDate(0, -6, i)
@@ -441,8 +443,46 @@ func (s *sim) story(d int, day time.Time) []event {
 				}
 			}
 			return nil
+		}}, {day.Add(15 * time.Hour), func(at time.Time) error {
+			// A café's big order takes two coffees below their reorder point after the last
+			// reorder run, so the manager has something to reorder today.
+			return s.bigWholesaleOrder(at)
 		}}}
 	}
+	return nil
+}
+
+func (s *sim) bigWholesaleOrder(at time.Time) error {
+	o := inventory.Order{ID: bson.NewObjectIDFromTimestamp(at), Channel: "wholesale", CreatedAt: at}
+	for _, sku := range []string{"BEANS-KEN-250", "BEANS-ESP-1K", "BEANS-DECAF-250", "BEANS-BRA-1K", "BEANS-COL-250", "BEANS-ETH-250", "TEA-CHAMOMILE"} {
+		i := s.index(sku)
+		p := s.products[i]
+		qty := p.Stock + s.inbound[i] - p.ReorderPoint + 3
+		if qty <= 0 || qty > p.Stock || len(o.Lines) == 2 {
+			continue
+		}
+		o.Lines = append(o.Lines, inventory.OrderLine{ProductID: p.ID, SKU: p.SKU, Name: p.Name, Quantity: qty, PriceCents: p.PriceCents, CostCents: p.CostCents})
+		o.TotalCents += qty * p.PriceCents
+	}
+	if len(o.Lines) == 0 {
+		return nil
+	}
+	s.orderNo++
+	o.Number = fmt.Sprintf("SO-%d", 10000+s.orderNo)
+	o.IdempotencyKey = fmt.Sprintf("demo-%d", s.orderNo)
+	sealed, err := s.cipher.Encrypt([]byte(cafes[0]), o.ID[:])
+	if err != nil {
+		return err
+	}
+	o.EmailSealed = sealed
+	o.Status, o.StatusAt = inventory.OrderPacked, map[string]time.Time{inventory.OrderPlaced: at, inventory.OrderPacked: at.Add(30 * time.Minute)}
+	if at.Add(30 * time.Minute).After(s.now) {
+		o.Status, o.StatusAt = inventory.OrderPlaced, map[string]time.Time{inventory.OrderPlaced: at}
+	}
+	for _, l := range o.Lines {
+		s.move(s.index(l.SKU), inventory.MovementOrder, -l.Quantity, "order "+o.Number, at, &o.ID, nil)
+	}
+	s.orders = append(s.orders, o)
 	return nil
 }
 
