@@ -6,6 +6,8 @@ An inventory and orders API in Go, built on [Gin](https://gin-gonic.com) and Mon
 
 ## Demo
 
+**[Open the live app](https://stockroom-demo-9arw.onrender.com/)**: runs on a free server that sleeps when idle, so the first visit can take about a minute. The data is made up and resets when it restarts.
+
 **[See it working](https://csjony.github.io/gin-inventory-api/)**: screenshots taken by CI from the running server.
 
 ![30 orders for the last 3 kettles](https://csjony.github.io/gin-inventory-api/shots/rush.png)
