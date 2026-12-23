@@ -66,10 +66,15 @@ func run(logger *slog.Logger) error {
 	}
 	isDemo := os.Getenv("INVENTORY_DEMO") == "true"
 	if isDemo {
-		if err := demo.Seed(startCtx, store); err != nil {
+		// Loading 90 days of history takes longer than the start-up checks, above all on a
+		// free hosted database, so it gets its own deadline.
+		seedCtx, cancelSeed := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancelSeed()
+		began := time.Now()
+		if err := demo.Seed(seedCtx, store); err != nil {
 			return err
 		}
-		logger.Info("demo shop loaded")
+		logger.Info("demo shop loaded", "took", time.Since(began).String())
 	}
 
 	srv := &http.Server{

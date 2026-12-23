@@ -576,9 +576,9 @@ func (s *Store) BulkLoad(ctx context.Context, suppliers []Supplier, products []P
 }
 
 func insertAll[T any](ctx context.Context, c *mongo.Collection, docs []T) error {
-	for start := 0; start < len(docs); start += 1000 {
-		batch := make([]any, 0, 1000)
-		for _, d := range docs[start:min(start+1000, len(docs))] {
+	for start := 0; start < len(docs); start += 500 {
+		batch := make([]any, 0, 500)
+		for _, d := range docs[start:min(start+500, len(docs))] {
 			batch = append(batch, d)
 		}
 		if _, err := c.InsertMany(ctx, batch); err != nil {
