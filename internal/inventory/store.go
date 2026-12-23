@@ -22,6 +22,9 @@ type Store struct {
 	products  *mongo.Collection
 	movements *mongo.Collection
 	orders    *mongo.Collection
+	suppliers *mongo.Collection
+	pos       *mongo.Collection
+	counters  *mongo.Collection
 	cipher    *fieldcrypt.Cipher
 	now       func() time.Time
 }
@@ -33,10 +36,23 @@ func NewStore(client *mongo.Client, dbName string, cipher *fieldcrypt.Cipher) *S
 		products:  db.Collection("products"),
 		movements: db.Collection("stock_movements"),
 		orders:    db.Collection("orders"),
+		suppliers: db.Collection("suppliers"),
+		pos:       db.Collection("purchase_orders"),
+		counters:  db.Collection("counters"),
 		cipher:    cipher,
 		now:       func() time.Time { return time.Now().UTC().Truncate(time.Millisecond) },
 	}
 }
+
+// At returns a copy of the store whose clock reads t. The demo uses it to write history.
+func (s *Store) At(t time.Time) *Store {
+	c := *s
+	c.now = func() time.Time { return t.UTC().Truncate(time.Millisecond) }
+	return &c
+}
+
+// Cipher is the field cipher, for code that writes orders in bulk (the demo).
+func (s *Store) Cipher() *fieldcrypt.Cipher { return s.cipher }
 
 // EnsureIndexes creates the indexes the rules depend on. Safe to run on every start.
 func (s *Store) EnsureIndexes(ctx context.Context) error {
@@ -51,13 +67,45 @@ func (s *Store) EnsureIndexes(ctx context.Context) error {
 	}); err != nil {
 		return fmt.Errorf("movements index: %w", err)
 	}
-	if _, err := s.orders.Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys:    bson.D{{Key: "idempotency_key", Value: 1}},
-		Options: options.Index().SetUnique(true),
+	if _, err := s.orders.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "idempotency_key", Value: 1}}, Options: options.Index().SetUnique(true)},
+		{Keys: bson.D{{Key: "status", Value: 1}, {Key: "_id", Value: -1}}},
+		{Keys: bson.D{{Key: "created_at", Value: -1}}},
 	}); err != nil {
 		return fmt.Errorf("orders index: %w", err)
 	}
+	if _, err := s.pos.Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "number", Value: 1}}, Options: options.Index().SetUnique(true)},
+		{Keys: bson.D{{Key: "status", Value: 1}}},
+	}); err != nil {
+		return fmt.Errorf("purchase orders index: %w", err)
+	}
+	if _, err := s.suppliers.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "name", Value: 1}}, Options: options.Index().SetUnique(true),
+	}); err != nil {
+		return fmt.Errorf("suppliers index: %w", err)
+	}
 	return nil
+}
+
+// nextNumber hands out the next number in a named sequence, like SO-10001. It runs outside
+// any transaction, so busy order traffic doesn't queue on one counter; a failed order can
+// leave a gap, as in most order systems.
+func (s *Store) nextNumber(ctx context.Context, name string, start int64) (int64, error) {
+	var doc struct {
+		Seq int64 `bson:"seq"`
+	}
+	err := s.counters.FindOneAndUpdate(ctx, bson.M{"_id": name},
+		bson.A{bson.M{"$set": bson.M{"seq": bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$seq", start - 1}}, 1}}}}},
+		options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After),
+	).Decode(&doc)
+	return doc.Seq, err
+}
+
+// SetCounter moves a sequence so the next number is after n. The demo uses it after bulk loads.
+func (s *Store) SetCounter(ctx context.Context, name string, n int64) error {
+	_, err := s.counters.UpdateOne(ctx, bson.M{"_id": name}, bson.M{"$set": bson.M{"seq": n}}, options.UpdateOne().SetUpsert(true))
+	return err
 }
 
 func (s *Store) Ping(ctx context.Context) error {
@@ -70,21 +118,28 @@ func (s *Store) CreateProduct(ctx context.Context, in NewProduct) (*Product, err
 	if in.SKU == "" || in.Name == "" {
 		return nil, &ValidationError{"sku and name are required"}
 	}
-	if in.PriceCents < 0 || in.Stock < 0 {
-		return nil, &ValidationError{"price_cents and stock can't be negative"}
+	if in.PriceCents < 0 || in.Stock < 0 || in.CostCents < 0 || in.ReorderPoint < 0 || in.ReorderQty < 0 {
+		return nil, &ValidationError{"prices, stock and reorder levels can't be negative"}
+	}
+	if in.SupplierID != nil {
+		if _, err := s.GetSupplier(ctx, *in.SupplierID); err != nil {
+			return nil, &ValidationError{"supplier_id is not a supplier"}
+		}
 	}
 
 	now := s.now()
 	p := &Product{
-		ID: bson.NewObjectID(), SKU: in.SKU, Name: in.Name, PriceCents: in.PriceCents,
-		Stock: in.Stock, Version: 1, CreatedAt: now, UpdatedAt: now,
+		ID: bson.NewObjectID(), SKU: in.SKU, Name: in.Name, Category: strings.TrimSpace(in.Category),
+		PriceCents: in.PriceCents, CostCents: in.CostCents, Stock: in.Stock,
+		ReorderPoint: in.ReorderPoint, ReorderQty: in.ReorderQty, SupplierID: in.SupplierID, Bin: strings.TrimSpace(in.Bin),
+		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}
 	err := s.inTransaction(ctx, func(ctx context.Context) error {
 		if _, err := s.products.InsertOne(ctx, p); err != nil {
 			return err
 		}
 		if p.Stock > 0 {
-			return s.recordMovement(ctx, p.ID, p.Stock, "initial stock", nil)
+			return s.recordMovement(ctx, p, MovementInitial, p.Stock, "initial stock", nil, nil)
 		}
 		return nil
 	})
@@ -134,11 +189,26 @@ func (s *Store) UpdateProduct(ctx context.Context, id bson.ObjectID, expectedVer
 		}
 		set["name"] = name
 	}
-	if ch.PriceCents != nil {
-		if *ch.PriceCents < 0 {
-			return nil, &ValidationError{"price_cents can't be negative"}
+	for field, v := range map[string]*int64{"price_cents": ch.PriceCents, "cost_cents": ch.CostCents, "reorder_point": ch.ReorderPoint, "reorder_qty": ch.ReorderQty} {
+		if v == nil {
+			continue
 		}
-		set["price_cents"] = *ch.PriceCents
+		if *v < 0 {
+			return nil, &ValidationError{field + " can't be negative"}
+		}
+		set[field] = *v
+	}
+	if ch.Category != nil {
+		set["category"] = strings.TrimSpace(*ch.Category)
+	}
+	if ch.Bin != nil {
+		set["bin"] = strings.TrimSpace(*ch.Bin)
+	}
+	if ch.SupplierID != nil {
+		if _, err := s.GetSupplier(ctx, *ch.SupplierID); err != nil {
+			return nil, &ValidationError{"supplier_id is not a supplier"}
+		}
+		set["supplier_id"] = *ch.SupplierID
 	}
 
 	var p Product
@@ -175,12 +245,50 @@ func (s *Store) AdjustStock(ctx context.Context, id bson.ObjectID, delta int64, 
 			return err
 		}
 		p = *updated
-		return s.recordMovement(ctx, id, delta, reason, nil)
+		return s.recordMovement(ctx, updated, MovementAdjustment, delta, reason, nil, nil)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &p, nil
+}
+
+// CountStock records a stock count: whatever was counted on the shelf becomes the stock,
+// and the difference goes into the history, so shrinkage is visible.
+func (s *Store) CountStock(ctx context.Context, id bson.ObjectID, counted int64, note string) (*Product, int64, error) {
+	if counted < 0 {
+		return nil, 0, &ValidationError{"counted can't be negative"}
+	}
+	var p Product
+	var diff int64
+	err := s.inTransaction(ctx, func(ctx context.Context) error {
+		current, err := s.GetProduct(ctx, id)
+		if err != nil {
+			return err
+		}
+		diff = counted - current.Stock
+		reason := "stock count"
+		if note = strings.TrimSpace(note); note != "" {
+			reason += ": " + note
+		}
+		// The version check makes a sale that lands mid-count retry the count, not get lost.
+		var updated Product
+		err = s.products.FindOneAndUpdate(ctx, bson.M{"_id": id, "version": current.Version},
+			bson.M{"$set": bson.M{"stock": counted, "updated_at": s.now()}, "$inc": bson.M{"version": 1}},
+			options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&updated)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return ErrVersionClash
+		}
+		if err != nil {
+			return err
+		}
+		p = updated
+		return s.recordMovement(ctx, &updated, MovementCount, diff, reason, nil, nil)
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return &p, diff, nil
 }
 
 func (s *Store) Movements(ctx context.Context, productID bson.ObjectID, limit int64) ([]StockMovement, error) {
@@ -196,6 +304,14 @@ func (s *Store) Movements(ctx context.Context, productID bson.ObjectID, limit in
 // PlaceOrder takes stock for every line or for none. Retrying with the same idempotency key
 // returns the order that was already placed instead of taking stock twice.
 func (s *Store) PlaceOrder(ctx context.Context, idempotencyKey, customerEmail string, items []OrderItem) (*Order, error) {
+	return s.PlaceOrderVia(ctx, idempotencyKey, customerEmail, "web", items)
+}
+
+// PlaceOrderVia is PlaceOrder with the sales channel: web, shop or wholesale.
+func (s *Store) PlaceOrderVia(ctx context.Context, idempotencyKey, customerEmail, channel string, items []OrderItem) (*Order, error) {
+	if channel != "web" && channel != "shop" && channel != "wholesale" {
+		return nil, &ValidationError{"channel must be web, shop or wholesale"}
+	}
 	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	customerEmail = strings.ToLower(strings.TrimSpace(customerEmail))
 	if at := strings.IndexByte(customerEmail, '@'); at < 1 || at == len(customerEmail)-1 || len(customerEmail) > 254 {
@@ -225,7 +341,15 @@ func (s *Store) PlaceOrder(ctx context.Context, idempotencyKey, customerEmail st
 		return existing, sameOrder(existing, merged)
 	}
 
-	order := &Order{ID: bson.NewObjectID(), IdempotencyKey: idempotencyKey, CustomerEmail: customerEmail, CreatedAt: s.now()}
+	n, err := s.nextNumber(ctx, "orders", 10001)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	order := &Order{
+		ID: bson.NewObjectID(), Number: fmt.Sprintf("SO-%d", n), IdempotencyKey: idempotencyKey, Channel: channel,
+		Status: OrderPlaced, StatusAt: map[string]time.Time{OrderPlaced: now}, CustomerEmail: customerEmail, CreatedAt: now,
+	}
 	sealed, err := s.cipher.Encrypt([]byte(customerEmail), order.ID[:])
 	if err != nil {
 		return nil, err
@@ -238,9 +362,11 @@ func (s *Store) PlaceOrder(ctx context.Context, idempotencyKey, customerEmail st
 			if err != nil {
 				return err
 			}
-			order.Lines = append(order.Lines, OrderLine{ProductID: id, SKU: p.SKU, Quantity: merged[id], PriceCents: p.PriceCents})
+			order.Lines = append(order.Lines, OrderLine{
+				ProductID: id, SKU: p.SKU, Name: p.Name, Quantity: merged[id], PriceCents: p.PriceCents, CostCents: p.CostCents,
+			})
 			order.TotalCents += p.PriceCents * merged[id]
-			if err := s.recordMovement(ctx, id, -merged[id], "order", &order.ID); err != nil {
+			if err := s.recordMovement(ctx, p, MovementOrder, -merged[id], "order "+order.Number, &order.ID, nil); err != nil {
 				return err
 			}
 		}
@@ -319,9 +445,11 @@ func (s *Store) takeOrAdd(ctx context.Context, id bson.ObjectID, delta int64) (*
 	return &p, err
 }
 
-func (s *Store) recordMovement(ctx context.Context, productID bson.ObjectID, delta int64, reason string, orderID *bson.ObjectID) error {
+// recordMovement writes the audit record for a change; after is the product as it stands after it.
+func (s *Store) recordMovement(ctx context.Context, after *Product, kind string, delta int64, reason string, orderID, poID *bson.ObjectID) error {
 	_, err := s.movements.InsertOne(ctx, StockMovement{
-		ID: bson.NewObjectID(), ProductID: productID, Delta: delta, Reason: reason, OrderID: orderID, At: s.now(),
+		ID: bson.NewObjectID(), ProductID: after.ID, Kind: kind, Delta: delta, StockAfter: after.Stock, Reason: reason,
+		OrderID: orderID, PurchaseOrderID: poID, At: s.now(),
 	})
 	return err
 }
@@ -342,7 +470,16 @@ func (s *Store) inTransaction(ctx context.Context, fn func(ctx context.Context) 
 
 // ListOrders returns the most recent orders, newest first, with emails decrypted.
 func (s *Store) ListOrders(ctx context.Context, limit int64) ([]Order, error) {
-	cur, err := s.orders.Find(ctx, bson.M{}, options.Find().SetSort(bson.D{{Key: "_id", Value: -1}}).SetLimit(limit))
+	return s.FindOrders(ctx, "", limit)
+}
+
+// FindOrders lists orders, newest first, optionally only those with one status.
+func (s *Store) FindOrders(ctx context.Context, status string, limit int64) ([]Order, error) {
+	filter := bson.M{}
+	if status != "" {
+		filter["status"] = status
+	}
+	cur, err := s.orders.Find(ctx, filter, options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).SetLimit(limit))
 	if err != nil {
 		return nil, err
 	}
@@ -362,8 +499,89 @@ func (s *Store) ListOrders(ctx context.Context, limit int64) ([]Order, error) {
 
 // DeleteEverything empties the store. Only the public demo calls it, to start over.
 func (s *Store) DeleteEverything(ctx context.Context) error {
-	for _, c := range []*mongo.Collection{s.products, s.movements, s.orders} {
+	for _, c := range []*mongo.Collection{s.products, s.movements, s.orders, s.suppliers, s.pos, s.counters} {
 		if _, err := c.DeleteMany(ctx, bson.M{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// orderSteps lists the statuses an order may move to from each status.
+var orderSteps = map[string][]string{
+	OrderPlaced: {OrderPacked, OrderCancelled},
+	OrderPacked: {OrderShipped, OrderCancelled},
+}
+
+// SetOrderStatus moves an order along: placed, packed, shipped. Cancelling an order that
+// hasn't shipped puts its stock back, in the same transaction as the status change.
+func (s *Store) SetOrderStatus(ctx context.Context, id bson.ObjectID, to string) (*Order, error) {
+	err := s.inTransaction(ctx, func(ctx context.Context) error {
+		var o Order
+		if err := s.orders.FindOne(ctx, bson.M{"_id": id}).Decode(&o); errors.Is(err, mongo.ErrNoDocuments) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if !slices.Contains(orderSteps[o.Status], to) {
+			return ErrBadTransition
+		}
+		res, err := s.orders.UpdateOne(ctx, bson.M{"_id": id, "status": o.Status},
+			bson.M{"$set": bson.M{"status": to, "status_at." + to: s.now()}})
+		if err != nil {
+			return err
+		}
+		if res.MatchedCount == 0 {
+			return ErrBadTransition
+		}
+		if to != OrderCancelled {
+			return nil
+		}
+		for _, l := range o.Lines {
+			p, err := s.takeOrAdd(ctx, l.ProductID, l.Quantity)
+			if err != nil {
+				return err
+			}
+			if err := s.recordMovement(ctx, p, MovementCancel, l.Quantity, "order "+o.Number+" cancelled", &o.ID, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.GetOrder(ctx, id)
+}
+
+// BulkLoad writes prepared records straight to the collections, in batches. It skips the
+// rules above, so only the demo uses it, on an empty store, to load months of history fast.
+func (s *Store) BulkLoad(ctx context.Context, suppliers []Supplier, products []Product, orders []Order, movements []StockMovement, pos []*PurchaseOrder) error {
+	if err := insertAll(ctx, s.suppliers, suppliers); err != nil {
+		return fmt.Errorf("suppliers: %w", err)
+	}
+	if err := insertAll(ctx, s.products, products); err != nil {
+		return fmt.Errorf("products: %w", err)
+	}
+	if err := insertAll(ctx, s.orders, orders); err != nil {
+		return fmt.Errorf("orders: %w", err)
+	}
+	if err := insertAll(ctx, s.movements, movements); err != nil {
+		return fmt.Errorf("movements: %w", err)
+	}
+	if err := insertAll(ctx, s.pos, pos); err != nil {
+		return fmt.Errorf("purchase orders: %w", err)
+	}
+	return nil
+}
+
+func insertAll[T any](ctx context.Context, c *mongo.Collection, docs []T) error {
+	for start := 0; start < len(docs); start += 1000 {
+		batch := make([]any, 0, 1000)
+		for _, d := range docs[start:min(start+1000, len(docs))] {
+			batch = append(batch, d)
+		}
+		if _, err := c.InsertMany(ctx, batch); err != nil {
 			return err
 		}
 	}

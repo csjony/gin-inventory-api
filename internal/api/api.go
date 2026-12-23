@@ -59,9 +59,23 @@ func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool, 
 	v1.PATCH("/products/:id", s.updateProduct)
 	v1.POST("/products/:id/stock", s.adjustStock)
 	v1.GET("/products/:id/movements", s.movements)
+	v1.POST("/products/:id/count", s.countStock)
+	v1.GET("/products/:id/history", s.productHistory)
 	v1.POST("/orders", s.placeOrder)
 	v1.GET("/orders", s.listOrders)
 	v1.GET("/orders/:id", s.getOrder)
+	v1.POST("/orders/:id/status", s.setOrderStatus)
+	v1.GET("/stock", s.stockLevels)
+	v1.GET("/dashboard", s.dashboard)
+	v1.GET("/suppliers", s.listSuppliers)
+	v1.POST("/suppliers", s.createSupplier)
+	v1.GET("/purchase-orders", s.listPOs)
+	v1.POST("/purchase-orders", s.createPO)
+	v1.GET("/purchase-orders/:id", s.getPO)
+	v1.POST("/purchase-orders/:id/submit", s.submitPO)
+	v1.POST("/purchase-orders/:id/receive", s.receivePO)
+	v1.POST("/purchase-orders/:id/cancel", s.cancelPO)
+	v1.GET("/reorder-suggestions", s.reorderSuggestions)
 	return r
 }
 
@@ -76,10 +90,16 @@ func (s *Server) health(c *gin.Context) {
 }
 
 type createProductBody struct {
-	SKU        string `json:"sku" binding:"required,max=64"`
-	Name       string `json:"name" binding:"required,max=200"`
-	PriceCents int64  `json:"price_cents" binding:"min=0"`
-	Stock      int64  `json:"stock" binding:"min=0"`
+	SKU          string `json:"sku" binding:"required,max=64"`
+	Name         string `json:"name" binding:"required,max=200"`
+	PriceCents   int64  `json:"price_cents" binding:"min=0"`
+	Stock        int64  `json:"stock" binding:"min=0"`
+	Category     string `json:"category" binding:"max=60"`
+	CostCents    int64  `json:"cost_cents" binding:"min=0"`
+	ReorderPoint int64  `json:"reorder_point" binding:"min=0"`
+	ReorderQty   int64  `json:"reorder_qty" binding:"min=0"`
+	SupplierID   string `json:"supplier_id"`
+	Bin          string `json:"bin" binding:"max=20"`
 }
 
 func (s *Server) createProduct(c *gin.Context) {
@@ -87,7 +107,19 @@ func (s *Server) createProduct(c *gin.Context) {
 	if !bind(c, &body) {
 		return
 	}
-	p, err := s.store.CreateProduct(c.Request.Context(), inventory.NewProduct(body))
+	in := inventory.NewProduct{
+		SKU: body.SKU, Name: body.Name, PriceCents: body.PriceCents, Stock: body.Stock, Category: body.Category,
+		CostCents: body.CostCents, ReorderPoint: body.ReorderPoint, ReorderQty: body.ReorderQty, Bin: body.Bin,
+	}
+	if body.SupplierID != "" {
+		id, err := bson.ObjectIDFromHex(body.SupplierID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "supplier_id must be a supplier id"})
+			return
+		}
+		in.SupplierID = &id
+	}
+	p, err := s.store.CreateProduct(c.Request.Context(), in)
 	if err != nil {
 		s.fail(c, err)
 		return
@@ -141,9 +173,15 @@ func (s *Server) getProduct(c *gin.Context) {
 }
 
 type updateProductBody struct {
-	Version    int64   `json:"version" binding:"required,min=1"`
-	Name       *string `json:"name" binding:"omitempty,max=200"`
-	PriceCents *int64  `json:"price_cents"`
+	Version      int64   `json:"version" binding:"required,min=1"`
+	Name         *string `json:"name" binding:"omitempty,max=200"`
+	PriceCents   *int64  `json:"price_cents"`
+	CostCents    *int64  `json:"cost_cents"`
+	Category     *string `json:"category" binding:"omitempty,max=60"`
+	ReorderPoint *int64  `json:"reorder_point"`
+	ReorderQty   *int64  `json:"reorder_qty"`
+	Bin          *string `json:"bin" binding:"omitempty,max=20"`
+	SupplierID   *string `json:"supplier_id"`
 }
 
 func (s *Server) updateProduct(c *gin.Context) {
@@ -155,8 +193,19 @@ func (s *Server) updateProduct(c *gin.Context) {
 	if !bind(c, &body) {
 		return
 	}
-	p, err := s.store.UpdateProduct(c.Request.Context(), id, body.Version,
-		inventory.ProductChanges{Name: body.Name, PriceCents: body.PriceCents})
+	ch := inventory.ProductChanges{
+		Name: body.Name, PriceCents: body.PriceCents, CostCents: body.CostCents, Category: body.Category,
+		ReorderPoint: body.ReorderPoint, ReorderQty: body.ReorderQty, Bin: body.Bin,
+	}
+	if body.SupplierID != nil {
+		sid, err := bson.ObjectIDFromHex(*body.SupplierID)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "supplier_id must be a supplier id"})
+			return
+		}
+		ch.SupplierID = &sid
+	}
+	p, err := s.store.UpdateProduct(c.Request.Context(), id, body.Version, ch)
 	if err != nil {
 		s.fail(c, err)
 		return
@@ -201,6 +250,7 @@ func (s *Server) movements(c *gin.Context) {
 
 type orderBody struct {
 	CustomerEmail string `json:"customer_email" binding:"required,email,max=254"`
+	Channel       string `json:"channel"`
 	Items         []struct {
 		ProductID string `json:"product_id" binding:"required"`
 		Quantity  int64  `json:"quantity" binding:"required,min=1"`
@@ -222,7 +272,10 @@ func (s *Server) placeOrder(c *gin.Context) {
 		items = append(items, inventory.OrderItem{ProductID: id, Quantity: it.Quantity})
 	}
 
-	order, err := s.store.PlaceOrder(c.Request.Context(), c.GetHeader("Idempotency-Key"), body.CustomerEmail, items)
+	if body.Channel == "" {
+		body.Channel = "web"
+	}
+	order, err := s.store.PlaceOrderVia(c.Request.Context(), c.GetHeader("Idempotency-Key"), body.CustomerEmail, body.Channel, items)
 	if err != nil {
 		s.fail(c, err)
 		return
@@ -231,7 +284,11 @@ func (s *Server) placeOrder(c *gin.Context) {
 }
 
 func (s *Server) listOrders(c *gin.Context) {
-	orders, err := s.store.ListOrders(c.Request.Context(), 50)
+	limit := int64(50)
+	if n, err := strconv.ParseInt(c.Query("limit"), 10, 64); err == nil && n >= 1 && n <= 500 {
+		limit = n
+	}
+	orders, err := s.store.FindOrders(c.Request.Context(), c.Query("status"), limit)
 	if err != nil {
 		s.fail(c, err)
 		return
@@ -266,7 +323,7 @@ func (s *Server) fail(c *gin.Context, err error) {
 	case errors.Is(err, inventory.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
 	case errors.Is(err, inventory.ErrDuplicateSKU), errors.Is(err, inventory.ErrVersionClash),
-		errors.Is(err, inventory.ErrIdempotencyKeyReused):
+		errors.Is(err, inventory.ErrIdempotencyKeyReused), errors.Is(err, inventory.ErrBadTransition):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	default:
 		s.logger.Error("request failed", "request_id", c.GetString("request_id"), "error", err)

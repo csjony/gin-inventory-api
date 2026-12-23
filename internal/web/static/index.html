@@ -3,51 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Stockroom: inventory and orders</title>
+<title>Stockroom · inventory and orders</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23b45309'/%3E%3Cpath d='M8 13l8-5 8 5v10H8z' stroke='white' stroke-width='2' fill='none' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<div id="demo-banner" class="demo-banner" hidden>Public demo of a made-up coffee shop. The stock starts over whenever the server restarts. <a href="https://github.com/csjony/gin-inventory-api">Source on GitHub</a></div>
-<header class="top"><div class="wrap">
-  <span class="brand"><span class="mark">▤</span> Stockroom</span>
-  <span class="muted small">Go, Gin and MongoDB</span>
-</div></header>
-<main class="wrap">
-  <div class="grid">
-    <section class="card">
-      <h2>Products</h2>
-      <table id="products"><thead><tr><th>SKU</th><th>Product</th><th class="num">Price</th><th class="num">In stock</th><th></th></tr></thead><tbody></tbody></table>
-    </section>
-    <section class="card">
-      <h2>Place an order</h2>
-      <form id="order-form">
-        <div class="two">
-          <label>Product <select id="o-product"></select></label>
-          <label>Quantity <input id="o-qty" type="number" min="1" value="1" required></label>
-        </div>
-        <label>Customer email <input id="o-email" type="email" value="alex@example.com" required></label>
-        <button class="primary">Place order</button>
-      </form>
-      <div id="o-result" class="result" hidden></div>
-      <h2 style="margin-top:20px">Rush test</h2>
-      <p class="muted small">30 customers try to buy the last kettles at the same moment. Stock is taken with one conditional update per order, so it can never go below zero.</p>
-      <button id="rush" type="button">Run the rush</button>
-      <div id="rush-result" class="result" hidden></div>
-    </section>
+<div id="banner" class="banner" hidden>Public demo: Northbeam Coffee is made up, with 90 days of orders, deliveries and stock counts. It resets when the server restarts. <a href="https://github.com/csjony/gin-inventory-api">Source on GitHub</a></div>
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><span class="logo">S</span><div><b>Stockroom</b><small id="shop-name">Inventory</small></div></div>
+    <nav id="nav">
+      <a href="#/" data-view="home"><i>◫</i>Overview</a>
+      <a href="#/stock" data-view="stock"><i>▤</i>Stock</a>
+      <a href="#/orders" data-view="orders"><i>☰</i>Orders <span id="nav-pack" class="pill" hidden></span></a>
+      <a href="#/purchasing" data-view="purchasing"><i>⇣</i>Purchasing <span id="nav-reorder" class="pill warn" hidden></span></a>
+      <a href="#/suppliers" data-view="suppliers"><i>⌂</i>Suppliers</a>
+      <a href="#/lab" data-view="lab"><i>⚡</i>Concurrency lab</a>
+    </nav>
+    <div class="side-foot">Go · Gin · MongoDB<br>Transactions, idempotent orders, encrypted emails</div>
+  </aside>
+  <div class="main">
+    <header class="top"><div><h1 id="title">Overview</h1><p id="subtitle" class="muted"></p></div><div id="actions" class="actions"></div></header>
+    <main id="view"></main>
   </div>
-  <div class="grid">
-    <section class="card">
-      <h2 id="mv-title">Stock history</h2>
-      <table id="movements"><thead><tr><th>When</th><th>Why</th><th class="num">Change</th></tr></thead><tbody></tbody></table>
-    </section>
-    <section class="card">
-      <h2>Recent orders</h2>
-      <p class="muted small">Customer emails are stored encrypted (AES-256-GCM) and only decrypted when an order is read.</p>
-      <table id="orders"><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th class="num">Total</th></tr></thead><tbody></tbody></table>
-    </section>
-  </div>
-</main>
-<script src="/static/app.js"></script>
+</div>
+<div id="drawer" class="drawer" hidden><div class="drawer-card" role="dialog" aria-modal="true"></div></div>
+<div id="modal" class="modal" hidden><div class="modal-card" role="dialog" aria-modal="true"></div></div>
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

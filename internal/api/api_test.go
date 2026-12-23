@@ -125,3 +125,48 @@ func TestWebAppAndOrderList(t *testing.T) {
 		t.Fatalf("orders: %v", body["data"])
 	}
 }
+
+func TestPurchasingAndFulfilmentOverHTTP(t *testing.T) {
+	h := newServer(t)
+	code, sup := do(t, h, "POST", "/v1/suppliers", map[string]any{"name": "Brewline", "email": "trade@brewline.example", "lead_time_days": 5})
+	if code != http.StatusCreated {
+		t.Fatalf("supplier: %d %v", code, sup)
+	}
+	_, p := do(t, h, "POST", "/v1/products", map[string]any{
+		"sku": "kettle", "name": "Kettle", "price_cents": 5400, "cost_cents": 2500, "stock": 2,
+		"reorder_point": 5, "reorder_qty": 12, "supplier_id": sup["id"], "category": "Brewing gear",
+	})
+	pid := p["id"].(string)
+
+	code, sugg := do(t, h, "GET", "/v1/reorder-suggestions", nil)
+	if groups := sugg["data"].([]any); code != http.StatusOK || len(groups) != 1 {
+		t.Fatalf("suggestions: %d %v", code, sugg)
+	}
+	code, po := do(t, h, "POST", "/v1/purchase-orders", map[string]any{"supplier_id": sup["id"], "submit": true, "lines": []map[string]any{{"product_id": pid, "quantity": 12}}})
+	if code != http.StatusCreated || po["status"] != "ordered" {
+		t.Fatalf("purchase order: %d %v", code, po)
+	}
+	code, po = do(t, h, "POST", "/v1/purchase-orders/"+po["id"].(string)+"/receive", map[string]any{"lines": map[string]int{pid: 5}})
+	if code != http.StatusOK || po["status"] != "partially_received" {
+		t.Fatalf("receive: %d %v", code, po)
+	}
+
+	_, o := do(t, h, "POST", "/v1/orders", map[string]any{"customer_email": "ana@example.com", "channel": "shop", "items": []map[string]any{{"product_id": pid, "quantity": 1}}}, "Idempotency-Key", "x1")
+	if code, o2 := do(t, h, "POST", "/v1/orders/"+o["id"].(string)+"/status", map[string]any{"status": "shipped"}); code != http.StatusConflict {
+		t.Fatalf("skip packing: %d %v", code, o2)
+	}
+	if code, o2 := do(t, h, "POST", "/v1/orders/"+o["id"].(string)+"/status", map[string]any{"status": "packed"}); code != http.StatusOK || o2["status"] != "packed" {
+		t.Fatalf("pack: %d %v", code, o2)
+	}
+	code, dash := do(t, h, "GET", "/v1/dashboard", nil)
+	if code != http.StatusOK || dash["to_ship"].(float64) != 1 || dash["inbound_units"].(float64) != 7 {
+		t.Fatalf("dashboard: %d %v", code, dash)
+	}
+	code, hist := do(t, h, "GET", "/v1/products/"+pid+"/history?days=14", nil)
+	if days := hist["data"].([]any); code != http.StatusOK || len(days) != 14 || days[13].(map[string]any)["stock"].(float64) != 6 {
+		t.Fatalf("history: %d %v", code, hist)
+	}
+	if code, c := do(t, h, "POST", "/v1/products/"+pid+"/count", map[string]any{"counted": 5, "note": "one dented"}); code != http.StatusOK || c["difference"].(float64) != -1 {
+		t.Fatalf("count: %d %v", code, c)
+	}
+}
