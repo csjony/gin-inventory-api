@@ -62,9 +62,9 @@ func checkStory(t *testing.T, now time.Time, cipher encrypter) {
 
 	stock := map[string]inventory.Product{}
 	low := 0
-	for _, p := range s.products {
+	for i, p := range s.products {
 		stock[p.SKU] = p
-		if p.Stock > 0 && p.Stock <= p.ReorderPoint {
+		if p.Stock > 0 && p.Stock <= p.ReorderPoint && p.Stock+s.inbound[i] <= p.ReorderPoint {
 			low++
 		}
 	}
@@ -80,7 +80,7 @@ func checkStory(t *testing.T, now time.Time, cipher encrypter) {
 	if stock["KETTLE-GOOSE"].Stock != 0 {
 		t.Errorf("the kettles should be sold out, have %d", stock["KETTLE-GOOSE"].Stock)
 	}
-	if low < 2 {
+	if low < 1 || low > 6 {
 		t.Errorf("want a few products at their reorder point, got %d", low)
 	}
 	if n := len(s.orders); n < 1000 || n > 2500 {
@@ -105,4 +105,23 @@ func checkStory(t *testing.T, now time.Time, cipher encrypter) {
 		t.Errorf("purchase orders: %v, overdue %d", poStatus, overdue)
 	}
 	t.Logf("orders %d %v, purchase orders %v, movements %d, low %d", len(s.orders), statuses, poStatus, len(s.movements), low)
+}
+
+func TestReorderPointsKeepMostThingsInStock(t *testing.T) {
+	key := make([]byte, 32)
+	cipher, _ := fieldcrypt.New(base64.StdEncoding.EncodeToString(key))
+	s, err := simulate(time.Date(2026, 12, 23, 14, 30, 0, 0, time.UTC), cipher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{}
+	for _, p := range s.products {
+		if p.Stock == 0 {
+			out = append(out, p.SKU)
+		}
+		t.Logf("%-16s stock %4d  reorder at %3d, %3d at a time", p.SKU, p.Stock, p.ReorderPoint, p.ReorderQty)
+	}
+	if len(out) != 1 || out[0] != "KETTLE-GOOSE" {
+		t.Errorf("sold out: %v, want only the kettles", out)
+	}
 }

@@ -157,7 +157,35 @@ type encrypter interface {
 }
 
 // simulate plays the shop's last 90 days, day by day, in memory.
+//
+// It runs twice: a first pass measures how fast each product sells, and the second sets
+// each reorder point to cover the supplier's delivery time plus a few days, the way a
+// manager would tune them.
 func simulate(now time.Time, cipher encrypter) (*sim, error) {
+	first, err := simulateWith(now, cipher, nil)
+	if err != nil {
+		return nil, err
+	}
+	levels := map[string][2]int64{}
+	for i, p := range first.products {
+		sold := int64(0)
+		for _, m := range first.movements {
+			if m.ProductID == p.ID && m.Kind == inventory.MovementOrder {
+				sold -= m.Delta
+			}
+		}
+		perDay := float64(sold) / days
+		lead := float64(suppliers[products[i].supplier].lead)
+		rp := int64(perDay*(lead+3)) + 2
+		rq := max(products[i].reorderQty, roundUp(int64(perDay*21), 6))
+		levels[p.SKU] = [2]int64{rp, rq}
+	}
+	return simulateWith(now, cipher, levels)
+}
+
+func roundUp(n, step int64) int64 { return (n + step - 1) / step * step }
+
+func simulateWith(now time.Time, cipher encrypter, levels map[string][2]int64) (*sim, error) {
 	now = now.UTC().Truncate(time.Millisecond)
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -(days - 1))
 	s := &sim{rng: rand.New(rand.NewPCG(2026, 12)), inbound: map[int]int64{}, late: map[bson.ObjectID]int{}, manual: map[bson.ObjectID]bool{}, cipher: cipher, now: now}
@@ -169,6 +197,9 @@ func simulate(now time.Time, cipher encrypter) (*sim, error) {
 		})
 	}
 	for i, p := range products {
+		if l, ok := levels[p.sku]; ok {
+			p.reorderPoint, p.reorderQty = l[0], l[1]
+		}
 		created := start.AddDate(0, -3, i)
 		sid := s.suppliers[p.supplier].ID
 		s.products = append(s.products, inventory.Product{
@@ -211,6 +242,9 @@ func simulate(now time.Time, cipher encrypter) (*sim, error) {
 		}
 		slices.SortStableFunc(events, func(a, b event) int { return a.at.Compare(b.at) })
 		for _, e := range events {
+			if e.at.After(now) {
+				continue // not happened yet: a delivery due later today stays on order
+			}
 			s.flushCancels(e.at)
 			if err := e.run(e.at); err != nil {
 				return nil, err
@@ -298,8 +332,14 @@ func (s *sim) order(at, now time.Time, cipher encrypter) error {
 	// Older orders have shipped; the last day and a half is still being packed.
 	age := now.Sub(at)
 	o.Status, o.StatusAt = inventory.OrderPlaced, map[string]time.Time{inventory.OrderPlaced: at}
-	packed := at.Add(time.Duration(2+s.rng.IntN(5)) * time.Hour)
-	shipped := packed.Add(time.Duration(14+s.rng.IntN(10)) * time.Hour)
+	// Orders are packed in two runs (afternoon for the morning's orders, next morning for
+	// the rest) and the courier collects at half past five.
+	day := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+	packed := day.Add(15*time.Hour + time.Duration(s.rng.IntN(120))*time.Minute)
+	if at.Hour() >= 13 {
+		packed = day.AddDate(0, 0, 1).Add(9*time.Hour + time.Duration(s.rng.IntN(120))*time.Minute)
+	}
+	shipped := time.Date(packed.Year(), packed.Month(), packed.Day(), 17, 30, 0, 0, time.UTC)
 	cancelAt := at.Add(time.Duration(1+s.rng.IntN(4)) * time.Hour)
 	switch {
 	case s.rng.Float64() < 0.02 && age > 6*time.Hour && cancelAt.Before(now):
@@ -319,7 +359,7 @@ func (s *sim) order(at, now time.Time, cipher encrypter) error {
 func (s *sim) reorder(d int, at time.Time) {
 	bySupplier := map[int][]inventory.POLine{}
 	for i, p := range s.products {
-		if p.SKU == "KETTLE-GOOSE" && d >= days-28 {
+		if p.SKU == "KETTLE-GOOSE" && d >= days-45 {
 			continue // its next order is the late one in story, so the kettles sell out
 		}
 		if p.Stock+s.inbound[i] > p.ReorderPoint {
@@ -454,11 +494,11 @@ func (s *sim) story(d int, day time.Time) []event {
 
 func (s *sim) bigWholesaleOrder(at time.Time) error {
 	o := inventory.Order{ID: bson.NewObjectIDFromTimestamp(at), Channel: "wholesale", CreatedAt: at}
-	for _, sku := range []string{"BEANS-KEN-250", "BEANS-ESP-1K", "BEANS-DECAF-250", "BEANS-BRA-1K", "BEANS-COL-250", "BEANS-ETH-250", "TEA-CHAMOMILE"} {
+	for _, sku := range []string{"BEANS-KEN-250", "BEANS-DECAF-250", "FILTER-100", "CLEAN-TABS", "TEA-SENCHA-100", "CUPS-TOGO-50", "GIFT-BOX", "CUP-CORTADO"} {
 		i := s.index(sku)
 		p := s.products[i]
-		qty := p.Stock + s.inbound[i] - p.ReorderPoint + 3
-		if qty <= 0 || qty > p.Stock || len(o.Lines) == 2 {
+		qty := p.Stock - p.ReorderPoint + 3
+		if s.inbound[i] > 0 || qty <= 0 || qty >= p.Stock || len(o.Lines) == 2 {
 			continue
 		}
 		o.Lines = append(o.Lines, inventory.OrderLine{ProductID: p.ID, SKU: p.SKU, Name: p.Name, Quantity: qty, PriceCents: p.PriceCents, CostCents: p.CostCents})
@@ -494,6 +534,9 @@ func (s *sim) draftForMugs(now time.Time) {
 		mugs = append(mugs, inventory.POLine{ProductID: p.ID, SKU: p.SKU, Name: p.Name, Quantity: 24, CostCents: p.CostCents})
 	}
 	draft := s.newPO(2, mugs, now.Add(-3*time.Hour))
+	for _, l := range mugs {
+		s.inbound[s.index(l.SKU)] -= l.Quantity // a draft isn't on its way yet
+	}
 	draft.Status, draft.OrderedAt, draft.ExpectedAt, draft.Version = inventory.PODraft, nil, nil, 1
 	draft.Note = "Spring glaze colours. Check with the studio first."
 }

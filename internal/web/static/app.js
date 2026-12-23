@@ -65,7 +65,7 @@ const STATUS = {
   draft: ['Draft', ''], ordered: ['Ordered', 'blue'], partially_received: ['Part received', 'warn'], received: ['Received', 'ok'],
 };
 const badge = (s) => `<span class="badge ${STATUS[s]?.[1] ?? ''}">${esc(STATUS[s]?.[0] ?? s)}</span>`;
-const stockBadge = (l) => l.status === 'out' ? '<span class="badge bad">Out of stock</span>' : l.status === 'low' ? '<span class="badge warn">Low</span>' : '<span class="badge ok">In stock</span>';
+const stockBadge = (l) => ({ out: '<span class="badge bad">Sold out</span>', low: '<span class="badge warn">Reorder</span>', reordered: '<span class="badge blue">Reordered</span>' })[l.status] || '<span class="badge ok">In stock</span>';
 const KIND = { order: ['Sold', ''], order_cancelled: ['Order cancelled', 'blue'], receipt: ['Received', 'ok'], adjustment: ['Adjusted', 'warn'], count: ['Counted', 'warn'], initial: ['Opening stock', ''] };
 const overdue = (po) => ['ordered', 'partially_received'].includes(po.status) && po.expected_at && new Date(po.expected_at) < Date.now();
 function daysLeft(l) {
@@ -118,7 +118,7 @@ async function home() {
   const attention = [
     ...levels.data.filter((l) => l.status === 'out').map((l) => ({ icon: '⊘', tone: 'bad', title: `${l.product.name} is sold out`, meta: l.inbound ? `${l.inbound} on order` : 'Nothing on order', go: `#/stock/${l.product.id}` })),
     ...pos.data.filter(overdue).map((po) => ({ icon: '⏱', tone: 'bad', title: `${po.number} from ${po.supplier_name} is late`, meta: `Expected ${date(po.expected_at)}${po.note ? ` · ${po.note}` : ''}`, go: `#/purchasing/${po.id}` })),
-    ...levels.data.filter((l) => l.status === 'low').map((l) => ({ icon: '↓', tone: 'warn', title: `${l.product.name} is low`, meta: `${l.product.stock} left, about ${l.days_left < 0 ? '—' : Math.round(l.days_left)} days${l.inbound ? `, ${l.inbound} on order` : ''}`, go: `#/stock/${l.product.id}` })),
+    ...levels.data.filter((l) => l.status === 'low').map((l) => ({ icon: '↓', tone: 'warn', title: `${l.product.name} needs reordering`, meta: `${l.product.stock} left, about ${l.days_left < 0 ? '—' : Math.round(l.days_left)} days at the current pace, nothing on order`, go: '#/purchasing' })),
     ...(d.to_pack ? [{ icon: '☰', tone: 'blue', title: `${plural(d.to_pack, 'order')} to pack`, meta: `${d.to_ship} packed and waiting to ship`, go: '#/orders' }] : []),
     ...pos.data.filter((po) => po.status === 'draft').map((po) => ({ icon: '✎', tone: '', title: `${po.number} to ${po.supplier_name} is still a draft`, meta: po.note || 'Not sent yet', go: `#/purchasing/${po.id}` })),
   ];
@@ -131,7 +131,7 @@ async function home() {
       <div class="kpi"><div class="label">Orders, last 30 days</div><div class="value">${num(d.orders_30d)}</div><div class="sub">${num(d.units_30d)} units · ${eur(d.orders_30d ? d.revenue_30d_cents / d.orders_30d : 0)} average</div></div>
       <div class="kpi"><div class="label">Gross margin</div><div class="value">${margin}%</div><div class="sub">${eur0(d.margin_30d_cents)} over 30 days</div></div>
       <div class="kpi"><div class="label">Stock value</div><div class="value">${eur0(d.stock_cost_cents)}</div><div class="sub">at cost · ${eur0(d.stock_retail_cents)} at retail</div></div>
-      <div class="kpi ${d.out_of_stock ? 'alert' : ''}"><div class="label">Low or sold out</div><div class="value">${d.low_stock + d.out_of_stock}</div><div class="sub">${d.out_of_stock} sold out · ${d.low_stock} low</div></div>
+      <div class="kpi ${d.out_of_stock ? 'alert' : ''}"><div class="label">Sold out or to reorder</div><div class="value">${d.low_stock + d.out_of_stock}</div><div class="sub">${d.out_of_stock} sold out · ${d.low_stock} to reorder</div></div>
       <div class="kpi"><div class="label">On the way</div><div class="value">${num(d.inbound_units)}</div><div class="sub">units on ${plural(d.open_pos, 'open order')}${d.overdue_pos ? ` · <b style="color:var(--bad)">${d.overdue_pos} late</b>` : ''}</div></div>
     </div>
     <div class="grid2">
@@ -164,7 +164,7 @@ let stockFilter = { q: '', cat: '', status: '' };
 async function stock(openId) {
   const { data } = await api('/v1/stock');
   const cats = [...new Set(data.map((l) => l.product.category))];
-  const counts = { low: data.filter((l) => l.status === 'low').length, out: data.filter((l) => l.status === 'out').length };
+  const counts = { low: data.filter((l) => l.status === 'low').length, reordered: data.filter((l) => l.status === 'reordered').length, out: data.filter((l) => l.status === 'out').length };
   const q = stockFilter.q.toLowerCase();
   const rows = data.filter((l) => (!stockFilter.cat || l.product.category === stockFilter.cat) && (!stockFilter.status || l.status === stockFilter.status)
     && (!q || `${l.product.name} ${l.product.sku}`.toLowerCase().includes(q)));
@@ -175,7 +175,7 @@ async function stock(openId) {
     <div class="toolbar"><input type="search" id="q" placeholder="Search name or SKU" value="${esc(stockFilter.q)}">
       <div class="chips">${[['', 'All'], ...cats.map((c) => [c, c])].map(([v, l]) => `<button class="chip ${stockFilter.cat === v ? 'on' : ''}" data-cat="${esc(v)}">${esc(l)}</button>`).join('')}</div>
       <span class="spacer"></span>
-      <div class="chips"><button class="chip ${stockFilter.status === 'low' ? 'on' : ''}" data-status="low">Low<b>${counts.low}</b></button><button class="chip ${stockFilter.status === 'out' ? 'on' : ''}" data-status="out">Sold out<b>${counts.out}</b></button></div></div>
+      <div class="chips"><button class="chip ${stockFilter.status === 'low' ? 'on' : ''}" data-status="low">To reorder<b>${counts.low}</b></button><button class="chip ${stockFilter.status === 'reordered' ? 'on' : ''}" data-status="reordered">Reordered<b>${counts.reordered}</b></button><button class="chip ${stockFilter.status === 'out' ? 'on' : ''}" data-status="out">Sold out<b>${counts.out}</b></button></div></div>
     <div class="panel" style="padding:4px 8px"><table class="t"><thead><tr><th>Product</th><th>Category</th><th>Stock</th><th></th><th class="num">Sold, 30 days</th><th class="num">Lasts</th><th class="num">On order</th><th class="num">Price</th><th class="num">Margin</th></tr></thead>
       <tbody>${rows.map((l) => { const p = l.product; return `<tr class="click" data-go="#/stock/${p.id}">
         <td class="prod"><b>${esc(p.name)}</b><span>${esc(p.sku)} · bin ${esc(p.bin || '—')}</span></td><td class="muted">${esc(p.category)}</td>
@@ -259,7 +259,7 @@ async function orders(openId) {
     <div class="toolbar"><div class="chips">${tabs.map(([v, l, n]) => `<button class="chip ${orderTab === v ? 'on' : ''}" data-tab="${v}">${l}${n !== undefined ? `<b>${n}</b>` : ''}</button>`).join('')}</div>
       <span class="spacer"></span>${orderTab === 'placed' && data.length ? '<button class="btn" id="pack-all">Mark all packed</button>' : ''}${orderTab === 'packed' && data.length ? '<button class="btn" id="ship-all">Mark all shipped</button>' : ''}</div>
     <div class="panel" style="padding:4px 8px"><table class="t"><thead><tr><th>Order</th><th>Placed</th><th>Customer</th><th>Channel</th><th>Items</th><th class="num">Total</th><th>Status</th></tr></thead>
-      <tbody>${data.map((o) => `<tr class="click" data-go="#/orders/${o.id}"><td><b>${esc(o.number)}</b></td><td>${esc(time(o.created_at))}</td><td>${esc(o.customer_email)}</td>
+      <tbody>${data.map((o) => `<tr class="click" data-go="#/orders/${o.id}"><td style="white-space:nowrap"><b>${esc(o.number)}</b></td><td style="white-space:nowrap">${esc(time(o.created_at))}</td><td>${esc(o.customer_email)}</td>
         <td><span class="badge">${esc({ web: 'Online', shop: 'Café', wholesale: 'Wholesale' }[o.channel] || o.channel)}</span></td>
         <td class="muted">${esc(o.lines.map((l) => `${l.quantity}× ${l.name || l.sku}`).join(', '))}</td><td class="num"><b>${eur(o.total_cents)}</b></td><td>${badge(o.status)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No orders here.</td></tr>'}</tbody></table></div>`;
   view.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { orderTab = b.dataset.tab; orders(); }));
@@ -308,8 +308,11 @@ async function newOrder() {
 }
 
 // ---------- purchasing ----------
+let showAllPOs = false;
 async function purchasing(openId) {
-  const [sugg, pos] = await Promise.all([api('/v1/reorder-suggestions'), api('/v1/purchase-orders')]);
+  const [sugg, all] = await Promise.all([api('/v1/reorder-suggestions'), api('/v1/purchase-orders')]);
+  const isOpen = (po) => ['draft', 'ordered', 'partially_received'].includes(po.status);
+  const pos = { data: showAllPOs ? all.data : [...all.data.filter(isOpen), ...all.data.filter((p) => !isOpen(p)).slice(0, 12)] };
   view.innerHTML = `
     <div class="panel"><h2>Reorder now <small>stock plus what's on order is at or below the reorder point</small></h2>
       ${sugg.data.map((g, gi) => `<div style="margin-bottom:14px"><div class="toolbar" style="margin-bottom:6px"><b>${esc(g.supplier?.name || 'No supplier')}</b>${g.supplier ? `<span class="muted small">delivers in ${g.supplier.lead_time_days} days</span>` : ''}<span class="spacer"></span><span class="muted">${eur(g.total_cents)}</span>
@@ -320,9 +323,11 @@ async function purchasing(openId) {
     </div>
     <div class="panel" style="padding:4px 8px"><table class="t"><thead><tr><th>Purchase order</th><th>Supplier</th><th>Created</th><th>Expected</th><th>Received</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>
       ${pos.data.map((po) => { const q = po.lines.reduce((a, l) => a + l.quantity, 0), r = po.lines.reduce((a, l) => a + l.received, 0); return `<tr class="click" data-go="#/purchasing/${po.id}">
-        <td><b>${esc(po.number)}</b></td><td>${esc(po.supplier_name)}</td><td>${esc(date(po.created_at))}</td>
+        <td style="white-space:nowrap"><b>${esc(po.number)}</b></td><td>${esc(po.supplier_name)}</td><td>${esc(date(po.created_at))}</td>
         <td>${po.expected_at ? esc(date(po.expected_at)) : '—'} ${overdue(po) ? '<span class="badge bad">late</span>' : ''}</td>
-        <td><span class="progress"><i style="width:${(100 * r) / q}%"></i></span> <span class="muted small">${r}/${q}</span></td><td class="num">${eur(po.total_cents)}</td><td>${badge(po.status)}</td></tr>`; }).join('')}</tbody></table></div>`;
+        <td><span class="progress"><i style="width:${(100 * r) / q}%"></i></span> <span class="muted small">${r}/${q}</span></td><td class="num">${eur(po.total_cents)}</td><td>${badge(po.status)}</td></tr>`; }).join('')}</tbody></table>
+      ${!showAllPOs && all.data.length > pos.data.length ? `<p style="text-align:center"><button class="btn" id="all-pos">Show all ${all.data.length} purchase orders</button></p>` : ''}</div>`;
+  $('all-pos')?.addEventListener('click', () => { showAllPOs = true; purchasing(); });
   const create = async (gi, submit) => {
     const g = sugg.data[gi];
     const lines = g.lines.map((l, li) => ({ product_id: l.product.id, quantity: Number(view.querySelector(`input[data-g="${gi}"][data-l="${li}"]`).value) })).filter((l) => l.quantity > 0);

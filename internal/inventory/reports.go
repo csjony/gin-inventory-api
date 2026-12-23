@@ -18,7 +18,8 @@ type StockLevel struct {
 	Sold30d int64 `json:"sold_30d"`
 	// DaysLeft is how long the stock lasts at the last 30 days' pace; -1 when nothing sold.
 	DaysLeft float64 `json:"days_left"`
-	// Status is ok, low (at or below the reorder point) or out.
+	// Status is ok; reordered (at or below the reorder point, with enough on order);
+	// low (at or below it, needing an order); or out.
 	Status string `json:"status"`
 }
 
@@ -102,6 +103,8 @@ func (s *Store) StockLevels(ctx context.Context) ([]StockLevel, error) {
 		switch {
 		case p.Stock == 0:
 			l.Status = "out"
+		case p.Stock <= p.ReorderPoint && p.Stock+l.Inbound > p.ReorderPoint:
+			l.Status = "reordered"
 		case p.Stock <= p.ReorderPoint:
 			l.Status = "low"
 		}
