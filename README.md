@@ -1,10 +1,49 @@
-# Stockroom (gin-inventory-api)
+<div align="center">
 
-An inventory system in **Go**, built on [Gin](https://gin-gonic.com) and **MongoDB**: stock, sales orders, suppliers, purchase orders and receiving, stock counts and reports. It keeps stock right when many orders arrive at once, writes every change to an audit history in the same transaction, and encrypts customer emails at rest.
+# Stockroom
+
+**An inventory and order system in Go, Gin and MongoDB that never oversells, keeps an audit trail and encrypts customer data at rest.**
+
+<p><a href="https://stockroom-demo-9arw.onrender.com/"><img alt="Live app" src="https://img.shields.io/badge/Live%20app-open-0f766e?style=for-the-badge"></a>
+<a href="https://csjony.github.io/gin-inventory-api/"><img alt="Demo site" src="https://img.shields.io/badge/Demo%20site-see%20it%20run-1e293b?style=for-the-badge"></a></p>
+
+<p><a href="https://github.com/csjony/gin-inventory-api/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/csjony/gin-inventory-api/actions/workflows/ci.yml/badge.svg"></a>
+<a href="https://github.com/csjony/gin-inventory-api/actions/workflows/pages.yml"><img alt="Demo site build" src="https://github.com/csjony/gin-inventory-api/actions/workflows/pages.yml/badge.svg"></a><br>
+<img alt="Go" src="https://img.shields.io/badge/Go-00ADD8?style=flat-square&logo=go&logoColor=white">
+<img alt="Gin" src="https://img.shields.io/badge/Gin-008ECF?style=flat-square">
+<img alt="MongoDB" src="https://img.shields.io/badge/MongoDB-47A248?style=flat-square&logo=mongodb&logoColor=white">
+<img alt="Sentry" src="https://img.shields.io/badge/Sentry-362D59?style=flat-square&logo=sentry&logoColor=white">
+<img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white">
+<img alt="license MIT" src="https://img.shields.io/badge/license%20MIT-64748b?style=flat-square"></p>
+
+</div>
 
 > Portfolio project, built with AI-assisted engineering. I designed it, reviewed every file and can walk through any part of it.
 
-[![CI](https://github.com/csjony/gin-inventory-api/actions/workflows/ci.yml/badge.svg)](https://github.com/csjony/gin-inventory-api/actions/workflows/ci.yml)
+![Stockroom walkthrough: overview, stock, orders, purchasing and the concurrency lab](docs/walkthrough.gif)
+
+Stock, sales orders, suppliers, purchase orders and receiving, stock counts and reports.
+
+The live app runs on a free server that sleeps when idle, so the first visit can take about a minute; the data is made up and resets when it restarts. The demo site opens instantly: screenshots CI takes of the running app on every push.
+
+## For reviewers
+
+**What it shows, in 30 seconds**
+
+- MongoDB multi-document transactions used where they matter: an order takes all its stock or none, and parallel orders never oversell.
+- Idempotent order placement and optimistic concurrency on edits.
+- Customer emails encrypted with AES-256-GCM before they reach the database.
+- Tests against a real MongoDB replica set, including a concurrency test.
+
+**Code worth reading**
+
+| File | Why |
+| --- | --- |
+| [`internal/inventory/store.go`](internal/inventory/store.go#L306) | `PlaceOrder`: atomic stock reservation in a transaction, idempotent by key |
+| [`internal/inventory/store_test.go`](internal/inventory/store_test.go#L154) | Concurrent orders never oversell |
+| [`internal/fieldcrypt/fieldcrypt.go`](internal/fieldcrypt/fieldcrypt.go) | Field encryption with AES-256-GCM and versioned keys |
+| [`internal/api/middleware.go`](internal/api/middleware.go) | Request ids, logging, recovery and error mapping |
+| [`internal/inventory/purchasing.go`](internal/inventory/purchasing.go) | Purchase orders and receiving |
 
 ## Demo
 
