@@ -447,6 +447,8 @@ async function route() {
   $('subtitle').textContent = sub;
   $('actions').innerHTML = '';
   closeDrawer();
+  if (page !== route.last) window.scrollTo(0, 0);
+  route.last = page;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === nav));
   try { await fn(id); } catch (e) { view.innerHTML = `<div class="panel"><p style="color:var(--bad)">${esc(e.message)}</p></div>`; }
 }
