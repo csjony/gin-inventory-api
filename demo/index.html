@@ -11,6 +11,18 @@
   .points li { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px 16px; font-size: 14px; color: #4b5563; }
   .points b { display: block; color: #111827; margin-bottom: 3px; }
   .shots img { border-radius: 10px; }
+
+  /* gallery */
+  .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  .shots figure { margin: 0; }
+  .shots img { width: 100%; display: block; border-radius: 10px; border: 1px solid #e5e7eb; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; }
+  .shots figure.wide { grid-column: 1 / -1; }
+  .shots figure.wide img { aspect-ratio: auto; }
+  .shots a { display: block; }
+  .shots a:hover img { border-color: #2563eb; }
+  .shots .phones-head { grid-column: 1 / -1; margin: 10px 0 0; font-size: 15px; }
+  .shots .phones { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 240px)); gap: 16px; }
+  .shots .phones img { aspect-ratio: auto; }
 </style>
 </head>
 <body>
@@ -33,16 +45,17 @@
     </ul>
   </section>
   <section>
+    <p class="muted" style="margin:0 0 12px">Captured by CI on every push. Click any picture for full size.</p>
     <div class="shots">
-      <figure><img src="shots/overview.png" alt="Overview"><figcaption>Sales and margin for 30 days, stock value, and what needs attention: a sold-out kettle, a late delivery, orders to pack</figcaption></figure>
-      <figure><img src="shots/stock.png" alt="Stock"><figcaption>Every product against its reorder point, with how many days it lasts at the current pace and what's on order</figcaption></figure>
-      <figure><img src="shots/product.png" alt="One product's history"><figcaption>One product: 60 days of stock rebuilt from its history, with each delivery, sale and count</figcaption></figure>
-      <figure><img src="shots/purchasing.png" alt="Purchasing"><figcaption>Reorder suggestions grouped by supplier, ready to send, and every purchase order with what has arrived</figcaption></figure>
-      <figure><img src="shots/purchase-order.png" alt="A part-received purchase order"><figcaption>A delivery that came in short: book in what arrived, and the rest stays on order</figcaption></figure>
-      <figure><img src="shots/orders.png" alt="Orders to pack"><figcaption>Orders to pack and ship, from the online shop, the café counter and wholesale customers</figcaption></figure>
-      <figure><img src="shots/order.png" alt="One order"><figcaption>One order through placed, packed and shipped; cancelling puts the stock back in the same transaction</figcaption></figure>
-      <figure><img src="shots/lab.png" alt="The concurrency lab"><figcaption>30 orders for the last 3 grinders at once: exactly 3 succeed. The same order sent twice is taken once</figcaption></figure>
-      <figure><img src="shots/suppliers.png" alt="Suppliers"><figcaption>Suppliers with their delivery times, open orders and how often they deliver on time</figcaption></figure>
+      <figure class="wide"><a href="shots/overview.png" title="Open full size"><img src="shots/overview.png" alt="Overview" loading="lazy"></a><figcaption>Sales and margin for 30 days, stock value, and what needs attention: a sold-out kettle, a late delivery, orders to pack</figcaption></figure>
+      <figure><a href="shots/stock.png" title="Open full size"><img src="shots/stock.png" alt="Stock" loading="lazy"></a><figcaption>Every product against its reorder point, with how many days it lasts at the current pace and what's on order</figcaption></figure>
+      <figure><a href="shots/product.png" title="Open full size"><img src="shots/product.png" alt="One product's history" loading="lazy"></a><figcaption>One product: 60 days of stock rebuilt from its history, with each delivery, sale and count</figcaption></figure>
+      <figure><a href="shots/purchasing.png" title="Open full size"><img src="shots/purchasing.png" alt="Purchasing" loading="lazy"></a><figcaption>Reorder suggestions grouped by supplier, ready to send, and every purchase order with what has arrived</figcaption></figure>
+      <figure><a href="shots/purchase-order.png" title="Open full size"><img src="shots/purchase-order.png" alt="A part-received purchase order" loading="lazy"></a><figcaption>A delivery that came in short: book in what arrived, and the rest stays on order</figcaption></figure>
+      <figure><a href="shots/orders.png" title="Open full size"><img src="shots/orders.png" alt="Orders to pack" loading="lazy"></a><figcaption>Orders to pack and ship, from the online shop, the café counter and wholesale customers</figcaption></figure>
+      <figure><a href="shots/order.png" title="Open full size"><img src="shots/order.png" alt="One order" loading="lazy"></a><figcaption>One order through placed, packed and shipped; cancelling puts the stock back in the same transaction</figcaption></figure>
+      <figure><a href="shots/lab.png" title="Open full size"><img src="shots/lab.png" alt="The concurrency lab" loading="lazy"></a><figcaption>30 orders for the last 3 grinders at once: exactly 3 succeed. The same order sent twice is taken once</figcaption></figure>
+      <figure><a href="shots/suppliers.png" title="Open full size"><img src="shots/suppliers.png" alt="Suppliers" loading="lazy"></a><figcaption>Suppliers with their delivery times, open orders and how often they deliver on time</figcaption></figure>
     </div>
   </section>
 </main>
