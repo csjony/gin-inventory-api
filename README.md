@@ -18,7 +18,7 @@
 
 </div>
 
-> Portfolio project, built with AI-assisted engineering. I designed it, reviewed every file and can walk through any part of it.
+> Portfolio project, built with AI-assisted engineering..
 
 ![Stockroom walkthrough: overview, stock, orders, purchasing and the concurrency lab](docs/walkthrough.gif)
 
