@@ -80,12 +80,21 @@ function levelBar(l) {
     <div class="level-track"><div class="level-fill ${l.status}" style="width:${Math.max(2, (100 * p.stock) / max)}%"></div></div></div>`;
 }
 
+// Icons for the overview's attention list (Lucide, ISC licence).
+const ICON = {
+  ban: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M4.929 4.929 19.07 19.071" /></svg>',
+  clock_alert: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6v6l4 2" /><path d="M20 12v5" /><path d="M20 21h.01" /><path d="M21.25 8.2A10 10 0 1 0 16 21.16" /></svg>',
+  arrow_down_to_line: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17V3" /><path d="m6 11 6 6 6-6" /><path d="M19 21H5" /></svg>',
+  package: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" /><path d="M12 22V12" /><polyline points="3.29 7 12 12 20.71 7" /><path d="m7.5 4.27 9 5.15" /></svg>',
+  pencil: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /><path d="m15 5 4 4" /></svg>',
+};
+
 // ---------- charts (plain SVG) ----------
 function barChart(points, { value, label, height = 220, color = '#d97706', format = num, line }) {
-  const W = 720, H = height, pad = 40, bw = (W - pad) / points.length;
+  const W = 720, H = height, pad = 40, padR = line ? 30 : 0, bw = (W - pad - padR) / points.length;
   const max = Math.max(1, ...points.map(value)) * 1.1;
   const lmax = line ? Math.max(1, ...points.map(line.value)) * 1.1 : 1;
-  const grid = [0, 0.5, 1].map((f) => `<line x1="${pad}" x2="${W}" y1="${H - 22 - (H - 30) * f}" y2="${H - 22 - (H - 30) * f}" stroke="#f0ebe4"/><text x="0" y="${H - 18 - (H - 30) * f}">${esc(format(max * f))}</text>`).join('');
+  const grid = [0, 0.5, 1].map((f) => `<line x1="${pad}" x2="${W - padR}" y1="${H - 22 - (H - 30) * f}" y2="${H - 22 - (H - 30) * f}" stroke="#f0ebe4"/><text x="0" y="${H - 18 - (H - 30) * f}">${esc(format(max * f))}</text>${line ? `<text x="${W}" y="${H - 18 - (H - 30) * f}" text-anchor="end">${Math.round(lmax * f)}</text>` : ''}`).join('');
   const bars = points.map((p, i) => {
     const h = ((H - 30) * value(p)) / max, x = pad + i * bw + bw * 0.16;
     return `<g><title>${esc(label(p))}</title><rect x="${x}" y="${H - 22 - h}" width="${bw * 0.68}" height="${Math.max(h, 0)}" rx="3" fill="${color}"/>
@@ -116,11 +125,11 @@ async function home() {
   const change = d.revenue_prev_30d_cents ? Math.round(((d.revenue_30d_cents - d.revenue_prev_30d_cents) / d.revenue_prev_30d_cents) * 100) : 0;
   const margin = d.revenue_30d_cents ? Math.round((d.margin_30d_cents / d.revenue_30d_cents) * 100) : 0;
   const attention = [
-    ...levels.data.filter((l) => l.status === 'out').map((l) => ({ icon: '⊘', tone: 'bad', title: `${l.product.name} is sold out`, meta: l.inbound ? `${l.inbound} on order` : 'Nothing on order', go: `#/stock/${l.product.id}` })),
-    ...pos.data.filter(overdue).map((po) => ({ icon: '⏱', tone: 'bad', title: `${po.number} from ${po.supplier_name} is late`, meta: `Expected ${date(po.expected_at)}${po.note ? ` · ${po.note}` : ''}`, go: `#/purchasing/${po.id}` })),
-    ...levels.data.filter((l) => l.status === 'low').map((l) => ({ icon: '↓', tone: 'warn', title: `${l.product.name} needs reordering`, meta: `${l.product.stock} left, about ${l.days_left < 0 ? '—' : Math.round(l.days_left)} days at the current pace, nothing on order`, go: '#/purchasing' })),
-    ...(d.to_pack ? [{ icon: '☰', tone: 'blue', title: `${plural(d.to_pack, 'order')} to pack`, meta: `${d.to_ship} packed and waiting to ship`, go: '#/orders' }] : []),
-    ...pos.data.filter((po) => po.status === 'draft').map((po) => ({ icon: '✎', tone: '', title: `${po.number} to ${po.supplier_name} is still a draft`, meta: po.note || 'Not sent yet', go: `#/purchasing/${po.id}` })),
+    ...levels.data.filter((l) => l.status === 'out').map((l) => ({ icon: ICON.ban, tone: 'bad', title: `${l.product.name} is sold out`, meta: l.inbound ? `${l.inbound} on order` : 'Nothing on order', go: `#/stock/${l.product.id}` })),
+    ...pos.data.filter(overdue).map((po) => ({ icon: ICON.clock_alert, tone: 'bad', title: `${po.number} from ${po.supplier_name} is late`, meta: `Expected ${date(po.expected_at)}${po.note ? ` · ${po.note}` : ''}`, go: `#/purchasing/${po.id}` })),
+    ...levels.data.filter((l) => l.status === 'low').map((l) => ({ icon: ICON.arrow_down_to_line, tone: 'warn', title: `${l.product.name} needs reordering`, meta: `${l.product.stock} left, about ${l.days_left < 0 ? '—' : Math.round(l.days_left)} days at the current pace, nothing on order`, go: '#/purchasing' })),
+    ...(d.to_pack ? [{ icon: ICON.package, tone: 'blue', title: `${plural(d.to_pack, 'order')} to pack`, meta: `${d.to_ship} packed and waiting to ship`, go: '#/orders' }] : []),
+    ...pos.data.filter((po) => po.status === 'draft').map((po) => ({ icon: ICON.pencil, tone: '', title: `${po.number} to ${po.supplier_name} is still a draft`, meta: po.note || 'Not sent yet', go: `#/purchasing/${po.id}` })),
   ];
   const chMax = Math.max(1, ...Object.values(d.channels));
   const cats = Object.entries(d.category_value_cents).sort((a, b) => b[1] - a[1]);
@@ -136,8 +145,9 @@ async function home() {
     </div>
     <div class="grid2">
       <div class="panel"><h2>Sales per day <small>last 30 days</small></h2>
-        ${barChart(d.days, { value: (p) => p.revenue_cents, label: (p) => `${date(p.day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${eur(p.revenue_cents)}, ${p.orders} orders`, format: (v) => eur0(v), height: 330, line: { value: (p) => p.orders, color: '#292524' } })}
-        <div class="legend"><span><i style="background:#d97706"></i>Sales</span><span><i style="background:#292524"></i>Orders</span></div></div>
+        ${barChart(d.days, { value: (p) => p.revenue_cents, label: (p) => `${date(p.day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${eur(p.revenue_cents)}, ${p.orders} orders`, format: (v) => eur0(v), height: 285, line: { value: (p) => p.orders, color: '#292524' } })}
+        <div class="legend"><span><i style="background:#d97706"></i>Sales in euros (left scale)</span><span><i style="background:#292524"></i>Orders a day (right scale)</span></div>
+        ${(() => { const best = d.days.reduce((a, b) => (b.revenue_cents > a.revenue_cents ? b : a), d.days[0] || { revenue_cents: 0, orders: 0, day: '' }); const n = Math.max(1, d.days.length); return `<div class="daystats"><div><span>Average day</span><b>${eur0(d.days.reduce((t, x) => t + x.revenue_cents, 0) / n)}</b></div><div><span>Orders a day</span><b>${(d.days.reduce((t, x) => t + x.orders, 0) / n).toFixed(1)}</b></div><div><span>Best day</span><b>${best.day ? esc(date(best.day, { weekday: 'short', day: 'numeric', month: 'short' })) : '–'}</b><small>${eur0(best.revenue_cents)}</small></div></div>`; })()}</div>
       <div class="panel"><h2>Needs attention <small>${attention.length}</small></h2>
         <div class="list">${attention.slice(0, 5).map((a) => `<a class="item" href="${a.go}" style="color:inherit"><span class="icon ${a.tone}">${a.icon}</span><div><b>${esc(a.title)}</b><div class="meta">${esc(a.meta)}</div></div><span class="muted">›</span></a>`).join('') || '<p class="empty">All good.</p>'}</div>${attention.length > 5 ? `<p class="muted" style="margin:10px 0 0;font-size:13px">${attention.length - 5} more: sold-out items are under <a href="#/stock">Stock</a>, reorders and late deliveries under <a href="#/purchasing">Purchasing</a></p>` : ''}</div>
     </div>

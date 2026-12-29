@@ -66,3 +66,6 @@ input.qty { width: 74px; font: inherit; padding: 5px 8px; border: 1px solid var(
 .supplier-card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 8px; }
 .lab-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(12px, 1fr)); gap: 4px; margin: 12px 0; } .lab-grid i { height: 26px; border-radius: 5px; background: #e7e5e4; } .lab-grid i.ok { background: #16a34a; } .lab-grid i.no { background: #fca5a5; }
 .code { background: #1c1917; color: #e7e5e4; border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; white-space: pre-wrap; overflow-x: auto; }
+.daystats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line, #ece7e1); }
+.daystats span { display: block; font-size: 12.5px; color: var(--muted); } .daystats b { font-size: 18px; font-weight: 600; } .daystats small { color: var(--muted); margin-left: 6px; }
+.item .icon svg { display: block; }
