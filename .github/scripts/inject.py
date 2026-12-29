@@ -27,7 +27,11 @@ for f in [index, *index.parent.rglob("*.css")]:
         text = text.replace(f'"{prefix}', '"').replace(f"'{prefix}", "'").replace(f"url({prefix}", "url(")
     f.write_text(text)
 
-attrs = f'src="recorded.js" data-live="{html.escape(live)}" data-label="{html.escape(label)}"'
+# A version on the script's address, so a browser that cached an older copy of it loads the new one.
+import hashlib, time
+shim = index.parent / "recorded.js"
+ver = hashlib.sha256(shim.read_bytes()).hexdigest()[:8] if shim.exists() else str(int(time.time()))
+attrs = f'src="recorded.js?v={ver}" data-live="{html.escape(live)}" data-label="{html.escape(label)}"'
 if banner:
     attrs += f' data-banner="{html.escape(banner[0])}" data-banner-text="{html.escape(banner[1])}"'
 text = index.read_text()
