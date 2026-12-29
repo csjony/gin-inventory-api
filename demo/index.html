@@ -34,8 +34,8 @@
   <section class="hero">
     <h1>Stock that stays right, from the supplier to the customer.</h1>
     <p>Stockroom runs the back room of a shop: what's on the shelves, what's selling, what to reorder, what's on the way and what to pack. It's a Go service on Gin and MongoDB, and the demo is a made-up coffee roaster with 90 days of orders, deliveries and stock counts.</p>
-    <p id="live" style="margin-top:18px" hidden><a id="live-link" href="#"><button class="primary" type="button">Open the live app</button></a>
-      <span class="muted" style="font-size:13px;margin-left:8px">No sign-in needed. The free server sleeps when idle, so the first visit can take about a minute.</span></p>
+    <p class="open-app"><a class="app-btn" href="app/">Open the app</a> <a class="live-btn" id="live-link" href="#" hidden>Live server</a>
+      <span class="muted">The app opens at once with Northbeam Coffee's made-up stock and orders, recorded from the real server. Browse every page and open any product or order; to change stock, use the live server, which can take about a minute to wake.</span></p>
     <div class="chips"><span class="chip">Go</span><span class="chip">Gin</span><span class="chip">MongoDB transactions</span><span class="chip">Aggregation pipelines</span><span class="chip">AES-256-GCM field encryption</span><span class="chip">Sentry</span><span class="chip">Docker</span></div>
     <ul class="points">
       <li><b>Never oversold</b>Every take is a conditional update, and an order takes all its lines or none in one transaction.</li>
@@ -62,7 +62,7 @@
 <footer class="wrap">Stockroom (gin-inventory-api) is a portfolio project by Md. Jamshedul Hoque, built with AI-assisted engineering.</footer>
 <script>
   fetch('live.json').then((r) => r.ok ? r.json() : null).then((c) => {
-    if (c && c.url) { document.getElementById('live-link').href = c.url; document.getElementById('live').hidden = false; }
+    if (c && c.url) { const a = document.getElementById('live-link'); a.href = c.url; a.hidden = false; }
   }).catch(() => {});
 </script>
 </body>

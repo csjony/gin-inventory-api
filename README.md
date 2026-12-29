@@ -4,8 +4,11 @@
 
 **An inventory and order system in Go, Gin and MongoDB that never oversells, keeps an audit trail and encrypts customer data at rest.**
 
-<p><a href="https://stockroom-demo-9arw.onrender.com/"><img alt="Live app" src="https://img.shields.io/badge/Live%20app-open-0f766e?style=for-the-badge"></a>
-<a href="https://csjony.github.io/gin-inventory-api/"><img alt="Demo site" src="https://img.shields.io/badge/Demo%20site-see%20it%20run-1e293b?style=for-the-badge"></a></p>
+<p><a href="https://csjony.github.io/gin-inventory-api/app/"><img alt="Open the app" src="https://img.shields.io/badge/App-open%20now-b45309?style=for-the-badge"></a>
+<a href="https://stockroom-demo-9arw.onrender.com/"><img alt="Live server" src="https://img.shields.io/badge/Live%20server-may%20take%20a%20minute%20to%20wake-1e293b?style=for-the-badge"></a>
+<a href="https://csjony.github.io/gin-inventory-api/"><img alt="Tour" src="https://img.shields.io/badge/Tour-screenshots-475569?style=for-the-badge"></a></p>
+
+<sub>The app link opens at once with data recorded from the real server in CI. The live server saves changes too; it sleeps when idle, so its first visit can take up to a minute.</sub>
 
 <p><a href="https://github.com/csjony/gin-inventory-api/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/csjony/gin-inventory-api/actions/workflows/ci.yml/badge.svg"></a>
 <a href="https://github.com/csjony/gin-inventory-api/actions/workflows/pages.yml"><img alt="Demo site build" src="https://github.com/csjony/gin-inventory-api/actions/workflows/pages.yml/badge.svg"></a><br>

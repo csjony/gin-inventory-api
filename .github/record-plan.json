@@ -1,0 +1,8 @@
+{ "pages": [
+  { "url": "#/" },
+  { "url": "#/stock", "click": "tr[data-go]", "max": 10, "back": true },
+  { "url": "#/orders", "click": "tr[data-go]", "max": 10, "back": true },
+  { "url": "#/purchasing", "click": "[data-go]", "max": 6, "back": true },
+  { "url": "#/suppliers" },
+  { "url": "#/lab" }
+] }
