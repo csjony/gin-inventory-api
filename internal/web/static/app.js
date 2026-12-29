@@ -136,10 +136,10 @@ async function home() {
     </div>
     <div class="grid2">
       <div class="panel"><h2>Sales per day <small>last 30 days</small></h2>
-        ${barChart(d.days, { value: (p) => p.revenue_cents, label: (p) => `${date(p.day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${eur(p.revenue_cents)}, ${p.orders} orders`, format: (v) => eur0(v), line: { value: (p) => p.orders, color: '#292524' } })}
+        ${barChart(d.days, { value: (p) => p.revenue_cents, label: (p) => `${date(p.day, { weekday: 'short', day: 'numeric', month: 'short' })}: ${eur(p.revenue_cents)}, ${p.orders} orders`, format: (v) => eur0(v), height: 330, line: { value: (p) => p.orders, color: '#292524' } })}
         <div class="legend"><span><i style="background:#d97706"></i>Sales</span><span><i style="background:#292524"></i>Orders</span></div></div>
       <div class="panel"><h2>Needs attention <small>${attention.length}</small></h2>
-        <div class="list">${attention.slice(0, 7).map((a) => `<a class="item" href="${a.go}" style="color:inherit"><span class="icon ${a.tone}">${a.icon}</span><div><b>${esc(a.title)}</b><div class="meta">${esc(a.meta)}</div></div><span class="muted">›</span></a>`).join('') || '<p class="empty">All good.</p>'}</div></div>
+        <div class="list">${attention.slice(0, 5).map((a) => `<a class="item" href="${a.go}" style="color:inherit"><span class="icon ${a.tone}">${a.icon}</span><div><b>${esc(a.title)}</b><div class="meta">${esc(a.meta)}</div></div><span class="muted">›</span></a>`).join('') || '<p class="empty">All good.</p>'}</div>${attention.length > 5 ? `<p class="muted" style="margin:10px 0 0;font-size:13px">${attention.length - 5} more: sold-out items are under <a href="#/stock">Stock</a>, reorders and late deliveries under <a href="#/purchasing">Purchasing</a></p>` : ''}</div>
     </div>
     <div class="grid3">
       <div class="panel"><h2>Best sellers <small>30 days</small></h2><table class="t"><tbody>${d.top.map((t) => `<tr class="click" data-go="#/stock/${t.product_id}"><td class="prod"><b>${esc(t.name)}</b><span>${esc(t.sku)}</span></td><td class="num">${num(t.units)}</td><td class="num"><b>${eur0(t.revenue_cents)}</b></td></tr>`).join('')}</tbody></table></div>
@@ -404,7 +404,7 @@ async function lab() {
     $('rush').disabled = true;
     const cells = [...$('rush-grid').children];
     cells.forEach((c) => (c.className = ''));
-    await api(`/v1/products/${p.id}/count`, { method: 'POST', body: { counted: 3, note: 'reset for the rush test' } });
+    await api(`/v1/products/${p.id}/count`, { method: 'POST', body: { counted: 3, note: 'concurrency lab: counted before the rush' } });
     const results = await Promise.all(cells.map(async (c, i) => {
       try {
         await api('/v1/orders', { method: 'POST', body: { customer_email: `buyer${i + 1}@example.com`, channel: 'web', items: [{ product_id: p.id, quantity: 1 }] }, headers: { 'Idempotency-Key': crypto.randomUUID() } });
@@ -423,7 +423,7 @@ async function lab() {
     const body = { customer_email: 'retry@example.com', channel: 'web', items: [{ product_id: p.id, quantity: 1 }] };
     try {
       const before = (await api(`/v1/products/${p.id}`)).stock;
-      if (!before) await api(`/v1/products/${p.id}/stock`, { method: 'POST', body: { delta: 5, reason: 'restock for the retry test' } });
+      if (!before) await api(`/v1/products/${p.id}/stock`, { method: 'POST', body: { delta: 5, reason: 'concurrency lab: restocked before the retry' } });
       const start = (await api(`/v1/products/${p.id}`)).stock;
       const a = await api('/v1/orders', { method: 'POST', body, headers: { 'Idempotency-Key': key } });
       const b = await api('/v1/orders', { method: 'POST', body, headers: { 'Idempotency-Key': key } });

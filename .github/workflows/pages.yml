@@ -36,16 +36,19 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Screenshots
+      - name: Install Playwright
         run: |
           npm i --no-save playwright@1.63.0
           npx playwright install --with-deps chromium
-          mkdir -p site/shots
-          node .github/scripts/shots.mjs http://localhost:8000/ site/shots
+      # Recorded before the screenshots, whose concurrency-lab run would otherwise fill "Latest stock changes".
       - name: Record the app for the instant copy
         run: |
           mkdir -p site/app
           node .github/scripts/record.mjs http://localhost:8000/ site/app/recorded.json .github/record-plan.json
+      - name: Screenshots
+        run: |
+          mkdir -p site/shots
+          node .github/scripts/shots.mjs http://localhost:8000/ site/shots
       - if: failure()
         run: docker logs app 2>&1 | tail -80
       - name: Publish to GitHub Pages
