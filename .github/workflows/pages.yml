@@ -64,6 +64,7 @@ jobs:
             --banner "#banner" "Stockroom runs a shop’s stock, orders and purchasing. This recorded copy uses a made-up coffee roaster; changes need the live server." \
             --strip /static/
           if [ -n "$LIVE_URL" ]; then printf '{"url":"%s"}\n' "$LIVE_URL" > site/live.json; fi
+          node .github/scripts/copy-check.mjs site gin-inventory-api
           cd site
           touch .nojekyll
           git init -q -b gh-pages
