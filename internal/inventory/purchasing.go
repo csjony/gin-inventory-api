@@ -164,13 +164,17 @@ func (s *Store) updatePO(ctx context.Context, po *PurchaseOrder, set bson.M) (*P
 
 // ReceivePurchaseOrder books in what arrived. With nothing listed, it receives everything
 // still outstanding. Stock, the movement records and the order's status change in one
-// transaction, and a line can't receive more than was ordered.
-func (s *Store) ReceivePurchaseOrder(ctx context.Context, id bson.ObjectID, received map[bson.ObjectID]int64) (*PurchaseOrder, error) {
+// transaction, and a line can't receive more than was ordered. With expectedVersion set, a
+// part delivery whose answer got lost can be sent again without booking it in twice.
+func (s *Store) ReceivePurchaseOrder(ctx context.Context, id bson.ObjectID, received map[bson.ObjectID]int64, expectedVersion int64) (*PurchaseOrder, error) {
 	var out *PurchaseOrder
 	err := s.inTransaction(ctx, func(ctx context.Context) error {
 		po, err := s.GetPurchaseOrder(ctx, id)
 		if err != nil {
 			return err
+		}
+		if expectedVersion != 0 && po.Version != expectedVersion {
+			return ErrVersionClash
 		}
 		if po.Status != POOrdered && po.Status != POPartiallyReceived {
 			return ErrBadTransition

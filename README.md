@@ -35,17 +35,19 @@ The live app runs on a free server that sleeps when idle, so the first visit can
 
 - MongoDB multi-document transactions used where they matter: an order takes all its stock or none, and parallel orders never oversell.
 - Idempotent order placement and optimistic concurrency on edits.
-- Customer emails encrypted with AES-256-GCM before they reach the database.
+- API keys with roles: the warehouse can pack an order without seeing whose it is, and every stock change records who made it.
+- Customer emails encrypted with AES-256-GCM before they reach the database, with keys that can be replaced.
 - Tests against a real MongoDB replica set, including a concurrency test.
 
 **Code worth reading**
 
 | File | Why |
 | --- | --- |
-| [`internal/inventory/store.go`](internal/inventory/store.go#L306) | `PlaceOrder`: atomic stock reservation in a transaction, idempotent by key |
-| [`internal/inventory/store_test.go`](internal/inventory/store_test.go#L154) | Concurrent orders never oversell |
-| [`internal/fieldcrypt/fieldcrypt.go`](internal/fieldcrypt/fieldcrypt.go) | Field encryption with AES-256-GCM and versioned keys |
-| [`internal/api/middleware.go`](internal/api/middleware.go) | Request ids, logging, recovery and error mapping |
+| [`internal/inventory/store.go`](internal/inventory/store.go) | `PlaceOrder`: atomic stock reservation in a transaction, idempotent by key |
+| [`internal/inventory/store_test.go`](internal/inventory/store_test.go) | Concurrent orders never oversell |
+| [`internal/fieldcrypt/fieldcrypt.go`](internal/fieldcrypt/fieldcrypt.go) | Field encryption with AES-256-GCM, and replacing the key |
+| [`internal/api/auth.go`](internal/api/auth.go) | Keys, roles and what each role sees |
+| [`internal/api/auth_test.go`](internal/api/auth_test.go) | Every route refuses strangers, found from the router itself |
 | [`internal/inventory/purchasing.go`](internal/inventory/purchasing.go) | Purchase orders and receiving |
 
 ## Demo
@@ -78,10 +80,11 @@ The web app (plain JavaScript, embedded in the binary with `go:embed`) has:
 - **Audit history.** Every stock change writes a movement with its kind, reason, the level after it, and the order or purchase order behind it. A product's 60-day chart is rebuilt from these records.
 - **Stock counts.** A count sets the stock to what's on the shelf and records the difference, guarded by the product's version so a sale mid-count retries instead of getting lost.
 - **Reports with aggregation pipelines.** Units sold and units on order per product, sales per day, margin from the cost copied onto each order line, stock value by category.
-- **Idempotent orders.** `POST /v1/orders` needs an `Idempotency-Key`; a retry returns the original order, and reusing a key for a different order is refused.
-- **Safe concurrent edits.** Product and purchase order updates carry the version the client read; a stale version gets a 409.
-- **Encryption at rest.** Customer emails are encrypted with AES-256-GCM before they reach MongoDB, with the order id as associated data, so a value copied onto another order won't decrypt.
-- **Operations.** Structured JSON logs with request ids, `/healthz` that pings the database, graceful shutdown, Sentry for panics and server errors, and a distroless non-root Docker image.
+- **Sign-in by role.** Every `/v1` route needs an API key, stored only as its SHA-256. *Sales* places orders, *warehouse* moves stock and ships, *manager* does everything and sees margins. The warehouse gets customers' emails masked. Without keys configured the server refuses to start, except as the public demo.
+- **Idempotent orders.** `POST /v1/orders` needs an `Idempotency-Key`; a retry returns the original order, and reusing a key for a different order is refused without revealing the first one.
+- **Safe concurrent edits.** Product and purchase order updates carry the version the client read; a stale version gets a 409. Stock changes and part deliveries can carry it too, so sending one again after a lost answer can't change the stock twice.
+- **Encryption at rest.** Customer emails are encrypted with AES-256-GCM before they reach MongoDB, with the order id as associated data, so a value copied onto another order won't decrypt. To replace the key, start once with the old one in `FIELD_ENCRYPTION_KEY_PREVIOUS`: every email is encrypted again with the new key, and the old one can be thrown away.
+- **Operations.** Structured JSON logs with request ids, `/healthz` that pings the database, graceful shutdown, 1 MB and 12-second limits per request, a strict content security policy, Sentry for panics and server errors, and a distroless non-root Docker image.
 
 ## Architecture
 
@@ -102,31 +105,34 @@ flowchart LR
 
 ## API
 
+Every `/v1` call needs `Authorization: Bearer <key>` (not on the demo). S, W and M say which roles may make it; reading without a mark is open to all three.
+
 | Method | Path | What it does |
 |---|---|---|
-| POST | `/v1/products` | Create a product (`sku`, `name`, `price_cents`, `cost_cents`, `stock`, `category`, `reorder_point`, `reorder_qty`, `supplier_id`, `bin`) |
+| GET | `/v1/me` | The name and role of your key |
+| POST | `/v1/products` | M · Create a product (`sku`, `name`, `price_cents`, `cost_cents`, `stock`, `category`, `reorder_point`, `reorder_qty`, `supplier_id`, `bin`) |
 | GET | `/v1/products?limit=&after=` | List products, paged by id |
-| GET, PATCH | `/v1/products/{id}` | One product; change it by sending the `version` you read |
-| POST | `/v1/products/{id}/stock` | Add or remove stock (`delta`, `reason`) |
-| POST | `/v1/products/{id}/count` | Record a stock count (`counted`, `note`) |
+| GET, PATCH | `/v1/products/{id}` | One product; M can change it by sending the `version` you read |
+| POST | `/v1/products/{id}/stock` | W, M · Add or remove stock (`delta`, `reason`, and the product's `version` to make a retry safe) |
+| POST | `/v1/products/{id}/count` | W, M · Record a stock count (`counted`, `note`) |
 | GET | `/v1/products/{id}/movements` | Latest stock changes |
 | GET | `/v1/products/{id}/history?days=` | Daily stock, sales and deliveries |
 | GET | `/v1/stock` | Every product with units sold in 30 days, days left, units on order and status |
-| POST | `/v1/orders` | Place an order (`customer_email`, `channel`, `items`), with an `Idempotency-Key` header |
+| POST | `/v1/orders` | S, M · Place an order (`customer_email`, `channel`, `items`), with an `Idempotency-Key` header |
 | GET | `/v1/orders?status=&limit=` | Orders, newest first |
 | GET | `/v1/orders/{id}` | One order |
-| POST | `/v1/orders/{id}/status` | `packed`, `shipped` or `cancelled` |
-| GET, POST | `/v1/suppliers` | Suppliers |
-| GET, POST | `/v1/purchase-orders` | Purchase orders (`?open=1`); create with `supplier_id`, `lines`, and `submit` to send at once |
-| POST | `/v1/purchase-orders/{id}/submit`, `/receive`, `/cancel` | Send, book in (all, or `lines` by product id), cancel |
-| GET | `/v1/reorder-suggestions` | What to reorder, grouped by supplier |
-| GET | `/v1/dashboard` | The overview figures |
+| POST | `/v1/orders/{id}/status` | S, W, M · `packed`, `shipped` or `cancelled` |
+| GET, POST | `/v1/suppliers` | Suppliers; M adds them |
+| GET, POST | `/v1/purchase-orders` | Purchase orders (`?open=1`); M creates them with `supplier_id`, `lines`, and `submit` to send at once |
+| POST | `/v1/purchase-orders/{id}/submit`, `/receive`, `/cancel` | M · send, cancel; W, M · book in (all, or `lines` by product id, with the order's `version` to make a retry safe) |
+| GET | `/v1/reorder-suggestions` | M · What to reorder, grouped by supplier |
+| GET | `/v1/dashboard` | M · The overview figures |
 | GET | `/healthz` | Database reachable? |
 
-Errors are JSON: `400` for bad input, `404`, and `409` for duplicates, version clashes, impossible status changes and missing stock (with `sku`, `requested` and `available`).
+Errors are JSON: `400` for bad input, `401`, `403`, `404`, and `409` for duplicates, version clashes, impossible status changes and missing stock (with `sku`, `requested` and `available`).
 
 ```bash
-curl -s localhost:8080/v1/orders -H 'Idempotency-Key: 7f3c' \
+curl -s localhost:8080/v1/orders -H "Authorization: Bearer $KEY" -H 'Idempotency-Key: 7f3c' \
   -d '{"customer_email":"ana@example.com","channel":"web","items":[{"product_id":"<id>","quantity":1}]}'
 ```
 
@@ -135,14 +141,22 @@ curl -s localhost:8080/v1/orders -H 'Idempotency-Key: 7f3c' \
 ```bash
 make mongo                                   # one-node replica set in Docker
 export FIELD_ENCRYPTION_KEY=$(openssl rand -base64 32)
-INVENTORY_DEMO=true make run                 # http://localhost:8080, with the demo shop
+INVENTORY_DEMO=true make run                 # http://localhost:8080, with the demo shop, no key needed
 make test
+```
+
+Without the demo, make a key first:
+
+```bash
+go run ./cmd/server newkey ana manager       # prints the key once, and its API_KEYS entry
+export API_KEYS=ana:manager:<the hash it printed>
+make run                                     # the web app asks for the key
 ```
 
 Or everything in Docker:
 
 ```bash
-FIELD_ENCRYPTION_KEY=$(openssl rand -base64 32) docker compose up --build
+INVENTORY_DEMO=true FIELD_ENCRYPTION_KEY=$(openssl rand -base64 32) docker compose up --build
 ```
 
 Settings are in `.env.example`. With `INVENTORY_DEMO=true` the server empties its database and loads the demo shop at every start. Hosted, it runs against a free MongoDB Atlas cluster, which is a replica set and so supports the transactions.
@@ -151,7 +165,7 @@ Settings are in `.env.example`. With `INVENTORY_DEMO=true` the server empties it
 
 ```
 cmd/server/            startup, config, graceful shutdown, Sentry
-internal/api/          Gin routes, request ids, access logs, error mapping
+internal/api/          Gin routes, keys and roles, request ids, access logs, error mapping
 internal/inventory/    products, stock and orders (store.go), suppliers and purchasing, reports
 internal/fieldcrypt/   AES-256-GCM field encryption
 internal/demo/         the demo shop: 90 days simulated in memory, then written in bulk
@@ -161,11 +175,11 @@ internal/testmongo/    a fresh database per test
 
 ## Tests
 
-Store and HTTP tests run against a real MongoDB replica set, each in a throwaway database, with Go's race detector on: concurrent orders never oversell, orders take all or nothing, idempotent retries, encryption at rest, optimistic updates, purchase orders received in parts (and never over), cancelling restocks once, stock counts, reorder suggestions that count what's on order, history and dashboard figures, and the HTTP flows. The demo's 90-day simulation has its own test without a database: replaying every product's movements in time order must give its stock, never below zero.
+Store and HTTP tests run against a real MongoDB replica set, each in a throwaway database, with Go's race detector on: concurrent orders never oversell, orders take all or nothing, idempotent retries, encryption at rest, optimistic updates, purchase orders received in parts (and never over), cancelling restocks once, stock counts, reorder suggestions that count what's on order, history and dashboard figures, who may do what, replacing the encryption key, and the HTTP flows. The demo's 90-day simulation has its own test without a database: replaying every product's movements in time order must give its stock, never below zero.
 
 ## What I'd add next
 
 - Several warehouses, with transfers between them
 - Lot numbers and best-before dates for the coffee
 - A webhook when a product falls to its reorder point
-- Sign-in, with roles for the shop floor and purchasing
+- Accounts for people next to keys for machines, so a key can be withdrawn without a restart

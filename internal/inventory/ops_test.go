@@ -36,7 +36,7 @@ func TestPurchaseOrderIsReceivedInParts(t *testing.T) {
 	if po.Status != inventory.PODraft || po.Number != "PO-1001" || po.TotalCents != 24*600 {
 		t.Fatalf("draft: %+v", po)
 	}
-	if _, err := s.ReceivePurchaseOrder(ctx, po.ID, nil); !errors.Is(err, inventory.ErrBadTransition) {
+	if _, err := s.ReceivePurchaseOrder(ctx, po.ID, nil, 0); !errors.Is(err, inventory.ErrBadTransition) {
 		t.Fatalf("receiving a draft: %v", err)
 	}
 	po, err = s.SubmitPurchaseOrder(ctx, po.ID)
@@ -45,10 +45,10 @@ func TestPurchaseOrderIsReceivedInParts(t *testing.T) {
 	}
 
 	// More than was ordered is refused, and nothing changes.
-	if _, err := s.ReceivePurchaseOrder(ctx, po.ID, map[bson.ObjectID]int64{mug.ID: 25}); err == nil {
+	if _, err := s.ReceivePurchaseOrder(ctx, po.ID, map[bson.ObjectID]int64{mug.ID: 25}, 0); err == nil {
 		t.Fatal("received more than ordered")
 	}
-	po, err = s.ReceivePurchaseOrder(ctx, po.ID, map[bson.ObjectID]int64{mug.ID: 20})
+	po, err = s.ReceivePurchaseOrder(ctx, po.ID, map[bson.ObjectID]int64{mug.ID: 20}, 0)
 	if err != nil || po.Status != inventory.POPartiallyReceived {
 		t.Fatalf("partial: %v %+v", err, po)
 	}
@@ -62,7 +62,7 @@ func TestPurchaseOrderIsReceivedInParts(t *testing.T) {
 		}
 	}
 
-	po, err = s.ReceivePurchaseOrder(ctx, po.ID, nil) // the rest
+	po, err = s.ReceivePurchaseOrder(ctx, po.ID, nil, 0) // the rest
 	if err != nil || po.Status != inventory.POReceived || po.ReceivedAt == nil {
 		t.Fatalf("rest: %v %+v", err, po)
 	}

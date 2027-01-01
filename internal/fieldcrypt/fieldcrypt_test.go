@@ -70,3 +70,37 @@ func TestKeyMustBe32Bytes(t *testing.T) {
 		t.Fatal("accepted invalid base64")
 	}
 }
+
+func TestReplacingAKeyKeepsOldValuesReadable(t *testing.T) {
+	oldKey, newKey := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)), base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32))
+	before, err := New(oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, _ := before.Encrypt([]byte("ana@example.com"), []byte("order-1"))
+	// The first format, without a key id, as written by earlier versions.
+	k := before.keys[0]
+	nonce := make([]byte, k.aead.NonceSize())
+	first := k.aead.Seal(append([]byte{format1}, nonce...), nonce, []byte("ana@example.com"), []byte("order-1"))
+
+	after, err := New(newKey, oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, v := range map[string][]byte{"with a key id": sealed, "first format": first} {
+		got, err := after.Decrypt(v, []byte("order-1"))
+		if err != nil || string(got) != "ana@example.com" {
+			t.Errorf("%s: got %q, %v", name, got, err)
+		}
+		if after.Current(v) {
+			t.Errorf("%s: still sealed with the old key, but called current", name)
+		}
+	}
+	again, _ := after.Encrypt([]byte("ana@example.com"), []byte("order-1"))
+	if !after.Current(again) {
+		t.Error("a new value isn't sealed with the new key")
+	}
+	if _, err := before.Decrypt(again, []byte("order-1")); !errors.Is(err, ErrDecrypt) {
+		t.Errorf("the old key opened a new value: %v", err)
+	}
+}

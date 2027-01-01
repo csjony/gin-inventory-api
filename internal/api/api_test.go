@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -17,7 +18,34 @@ import (
 
 func newServer(t *testing.T) http.Handler {
 	gin.SetMode(gin.TestMode)
-	return api.NewRouter(testmongo.Store(t), slog.New(slog.NewTextHandler(io.Discard, nil)), false)
+	h, key := newServerWithKeys(t)
+	// Most tests are about the rules, not about who may use them, so they act as a manager.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			r.Header.Set("Authorization", "Bearer "+key[api.Manager])
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
+func newServerWithKeys(t *testing.T) (http.Handler, map[api.Role]string) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	keys := map[api.Role]string{}
+	var spec []string
+	for _, role := range []api.Role{api.Sales, api.Warehouse, api.Manager} {
+		key, entry, err := api.NewKey("the-"+string(role), role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[role] = key
+		spec = append(spec, entry)
+	}
+	parsed, err := api.ParseKeys(strings.Join(spec, ","))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return api.NewRouter(testmongo.Store(t), slog.New(slog.NewTextHandler(io.Discard, nil)), false, api.WithKeys(parsed)), keys
 }
 
 func do(t *testing.T, h http.Handler, method, path string, body any, headers ...string) (int, map[string]any) {

@@ -64,11 +64,11 @@ func TestAdjustStockNeverGoesNegative(t *testing.T) {
 	s := testmongo.Store(t)
 	p := product(t, s, "PEN", 100, 3)
 
-	if _, err := s.AdjustStock(ctx, p.ID, 7, "delivery"); err != nil {
+	if _, err := s.AdjustStock(ctx, p.ID, 7, "delivery", 0); err != nil {
 		t.Fatal(err)
 	}
 	var short *inventory.InsufficientStockError
-	if _, err := s.AdjustStock(ctx, p.ID, -11, "damaged"); !errors.As(err, &short) || short.Available != 10 {
+	if _, err := s.AdjustStock(ctx, p.ID, -11, "damaged", 0); !errors.As(err, &short) || short.Available != 10 {
 		t.Fatalf("want InsufficientStockError with 10 available, got %v", err)
 	}
 	got, _ := s.GetProduct(ctx, p.ID)

@@ -8,6 +8,12 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
+// The largest price and quantity. An order of 100 lines at both still fits an int64 in cents.
+const (
+	MaxCents int64 = 100_000_000
+	MaxUnits int64 = 1_000_000
+)
+
 type Product struct {
 	ID         bson.ObjectID `bson:"_id" json:"id"`
 	SKU        string        `bson:"sku" json:"sku"`
@@ -40,7 +46,9 @@ type StockMovement struct {
 	Reason          string         `bson:"reason" json:"reason"`
 	OrderID         *bson.ObjectID `bson:"order_id,omitempty" json:"order_id,omitempty"`
 	PurchaseOrderID *bson.ObjectID `bson:"purchase_order_id,omitempty" json:"purchase_order_id,omitempty"`
-	At              time.Time      `bson:"at" json:"at"`
+	// By is the name on the API key that made the change.
+	By string    `bson:"by,omitempty" json:"by,omitempty"`
+	At time.Time `bson:"at" json:"at"`
 }
 
 const (
@@ -168,7 +176,7 @@ type OrderItem struct {
 var (
 	ErrNotFound             = errors.New("not found")
 	ErrDuplicateSKU         = errors.New("a product with this SKU already exists")
-	ErrVersionClash         = errors.New("the product changed since you read it; fetch it again and retry")
+	ErrVersionClash         = errors.New("this changed since you read it; fetch it again and retry")
 	ErrIdempotencyKeyReused = errors.New("this idempotency key was used for a different order")
 	ErrBadTransition        = errors.New("that change isn't possible from the current status")
 )

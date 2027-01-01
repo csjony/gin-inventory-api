@@ -68,7 +68,7 @@ func (s *Server) setOrderStatus(c *gin.Context) {
 		s.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, o)
+	c.JSON(http.StatusOK, seen(c, *o))
 }
 
 func (s *Server) stockLevels(c *gin.Context) {
@@ -199,6 +199,8 @@ func (s *Server) poAction(c *gin.Context, fn func(context.Context, bson.ObjectID
 type receiveBody struct {
 	// Lines maps product id to units received; empty receives everything outstanding.
 	Lines map[string]int64 `json:"lines"`
+	// Version is the purchase order as the caller read it; 0 skips the check.
+	Version int64 `json:"version" binding:"min=0"`
 }
 
 func (s *Server) receivePO(c *gin.Context) {
@@ -225,7 +227,7 @@ func (s *Server) receivePO(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing to receive"})
 		return
 	}
-	po, err := s.store.ReceivePurchaseOrder(c.Request.Context(), id, received)
+	po, err := s.store.ReceivePurchaseOrder(c.Request.Context(), id, received, body.Version)
 	if err != nil {
 		s.fail(c, err)
 		return

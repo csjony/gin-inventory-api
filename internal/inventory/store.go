@@ -118,8 +118,15 @@ func (s *Store) CreateProduct(ctx context.Context, in NewProduct) (*Product, err
 	if in.SKU == "" || in.Name == "" {
 		return nil, &ValidationError{"sku and name are required"}
 	}
-	if in.PriceCents < 0 || in.Stock < 0 || in.CostCents < 0 || in.ReorderPoint < 0 || in.ReorderQty < 0 {
-		return nil, &ValidationError{"prices, stock and reorder levels can't be negative"}
+	for field, v := range map[string]int64{"price_cents": in.PriceCents, "cost_cents": in.CostCents} {
+		if v < 0 || v > MaxCents {
+			return nil, &ValidationError{fmt.Sprintf("%s must be between 0 and %d", field, MaxCents)}
+		}
+	}
+	for field, v := range map[string]int64{"stock": in.Stock, "reorder_point": in.ReorderPoint, "reorder_qty": in.ReorderQty} {
+		if v < 0 || v > MaxUnits {
+			return nil, &ValidationError{fmt.Sprintf("%s must be between 0 and %d", field, MaxUnits)}
+		}
 	}
 	if in.SupplierID != nil {
 		if _, err := s.GetSupplier(ctx, *in.SupplierID); err != nil {
@@ -193,8 +200,12 @@ func (s *Store) UpdateProduct(ctx context.Context, id bson.ObjectID, expectedVer
 		if v == nil {
 			continue
 		}
-		if *v < 0 {
-			return nil, &ValidationError{field + " can't be negative"}
+		limit := MaxUnits
+		if strings.HasSuffix(field, "_cents") {
+			limit = MaxCents
+		}
+		if *v < 0 || *v > limit {
+			return nil, &ValidationError{fmt.Sprintf("%s must be between 0 and %d", field, limit)}
 		}
 		set[field] = *v
 	}
@@ -229,10 +240,16 @@ func (s *Store) UpdateProduct(ctx context.Context, id bson.ObjectID, expectedVer
 // AdjustStock adds or removes stock (a delivery, a count correction, damage). Stock never
 // goes below zero: the update only matches while enough is left, so concurrent removals
 // can't both succeed on the last unit.
-func (s *Store) AdjustStock(ctx context.Context, id bson.ObjectID, delta int64, reason string) (*Product, error) {
+//
+// With expectedVersion set, it only applies to the product as the caller read it. That makes
+// a retry safe when the first answer got lost: the change can't be made twice.
+func (s *Store) AdjustStock(ctx context.Context, id bson.ObjectID, delta int64, reason string, expectedVersion int64) (*Product, error) {
 	reason = strings.TrimSpace(reason)
 	if delta == 0 {
 		return nil, &ValidationError{"delta can't be zero"}
+	}
+	if delta > MaxUnits || delta < -MaxUnits {
+		return nil, &ValidationError{fmt.Sprintf("delta must be within %d", MaxUnits)}
 	}
 	if reason == "" {
 		return nil, &ValidationError{"reason is required"}
@@ -240,6 +257,15 @@ func (s *Store) AdjustStock(ctx context.Context, id bson.ObjectID, delta int64, 
 
 	var p Product
 	err := s.inTransaction(ctx, func(ctx context.Context) error {
+		if expectedVersion != 0 {
+			current, err := s.GetProduct(ctx, id)
+			if err != nil {
+				return err
+			}
+			if current.Version != expectedVersion {
+				return ErrVersionClash
+			}
+		}
 		updated, err := s.takeOrAdd(ctx, id, delta)
 		if err != nil {
 			return err
@@ -256,8 +282,8 @@ func (s *Store) AdjustStock(ctx context.Context, id bson.ObjectID, delta int64, 
 // CountStock records a stock count: whatever was counted on the shelf becomes the stock,
 // and the difference goes into the history, so shrinkage is visible.
 func (s *Store) CountStock(ctx context.Context, id bson.ObjectID, counted int64, note string) (*Product, int64, error) {
-	if counted < 0 {
-		return nil, 0, &ValidationError{"counted can't be negative"}
+	if counted < 0 || counted > MaxUnits {
+		return nil, 0, &ValidationError{fmt.Sprintf("counted must be between 0 and %d", MaxUnits)}
 	}
 	var p Product
 	var diff int64
@@ -325,8 +351,8 @@ func (s *Store) PlaceOrderVia(ctx context.Context, idempotencyKey, customerEmail
 	}
 	merged := map[bson.ObjectID]int64{}
 	for _, it := range items {
-		if it.Quantity <= 0 {
-			return nil, &ValidationError{"each quantity must be at least 1"}
+		if it.Quantity <= 0 || it.Quantity > MaxUnits {
+			return nil, &ValidationError{fmt.Sprintf("each quantity must be between 1 and %d", MaxUnits)}
 		}
 		merged[it.ProductID] += it.Quantity
 	}
@@ -338,7 +364,9 @@ func (s *Store) PlaceOrderVia(ctx context.Context, idempotencyKey, customerEmail
 	slices.SortFunc(ids, func(a, b bson.ObjectID) int { return strings.Compare(a.Hex(), b.Hex()) })
 
 	if existing, err := s.orderByKey(ctx, idempotencyKey); err == nil {
-		return existing, sameOrder(existing, merged)
+		return replay(existing, customerEmail, channel, merged)
+	} else if !errors.Is(err, ErrNotFound) {
+		return nil, err
 	}
 
 	n, err := s.nextNumber(ctx, "orders", 10001)
@@ -379,7 +407,7 @@ func (s *Store) PlaceOrderVia(ctx context.Context, idempotencyKey, customerEmail
 		if getErr != nil {
 			return nil, getErr
 		}
-		return existing, sameOrder(existing, merged)
+		return replay(existing, customerEmail, channel, merged)
 	}
 	if err != nil {
 		return nil, err
@@ -412,16 +440,17 @@ func (s *Store) findOrder(ctx context.Context, filter bson.M) (*Order, error) {
 	return &o, nil
 }
 
-func sameOrder(o *Order, items map[bson.ObjectID]int64) error {
-	if len(o.Lines) != len(items) {
-		return ErrIdempotencyKeyReused
-	}
+// replay answers a request whose key was used before: with the order it placed, or, when the
+// request isn't the same one, with an error and nothing about that order.
+func replay(o *Order, email, channel string, items map[bson.ObjectID]int64) (*Order, error) {
+	same := o.CustomerEmail == email && o.Channel == channel && len(o.Lines) == len(items)
 	for _, l := range o.Lines {
-		if items[l.ProductID] != l.Quantity {
-			return ErrIdempotencyKeyReused
-		}
+		same = same && items[l.ProductID] == l.Quantity
 	}
-	return nil
+	if !same {
+		return nil, ErrIdempotencyKeyReused
+	}
+	return o, nil
 }
 
 // takeOrAdd applies delta to a product's stock, refusing to go below zero.
@@ -449,7 +478,7 @@ func (s *Store) takeOrAdd(ctx context.Context, id bson.ObjectID, delta int64) (*
 func (s *Store) recordMovement(ctx context.Context, after *Product, kind string, delta int64, reason string, orderID, poID *bson.ObjectID) error {
 	_, err := s.movements.InsertOne(ctx, StockMovement{
 		ID: bson.NewObjectID(), ProductID: after.ID, Kind: kind, Delta: delta, StockAfter: after.Stock, Reason: reason,
-		OrderID: orderID, PurchaseOrderID: poID, At: s.now(),
+		OrderID: orderID, PurchaseOrderID: poID, By: actor(ctx), At: s.now(),
 	})
 	return err
 }
@@ -495,6 +524,39 @@ func (s *Store) FindOrders(ctx context.Context, status string, limit int64) ([]O
 		orders[i].CustomerEmail = string(email)
 	}
 	return orders, nil
+}
+
+// ResealEmails encrypts customers' emails again with the current key, after which the old key
+// can be thrown away. It can be stopped and run again at any time.
+func (s *Store) ResealEmails(ctx context.Context) (int, error) {
+	cur, err := s.orders.Find(ctx, bson.M{}, options.Find().SetProjection(bson.M{"email_sealed": 1}))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = cur.Close(ctx) }()
+	n := 0
+	for cur.Next(ctx) {
+		var o Order
+		if err := cur.Decode(&o); err != nil {
+			return n, err
+		}
+		if s.cipher.Current(o.EmailSealed) {
+			continue
+		}
+		email, err := s.cipher.Decrypt(o.EmailSealed, o.ID[:])
+		if err != nil {
+			return n, fmt.Errorf("order %s: %w", o.ID.Hex(), err)
+		}
+		sealed, err := s.cipher.Encrypt(email, o.ID[:])
+		if err != nil {
+			return n, err
+		}
+		if _, err := s.orders.UpdateOne(ctx, bson.M{"_id": o.ID, "email_sealed": o.EmailSealed}, bson.M{"$set": bson.M{"email_sealed": sealed}}); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, cur.Err()
 }
 
 // DeleteEverything empties the store. Only the public demo calls it, to start over.

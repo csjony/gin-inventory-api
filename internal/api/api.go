@@ -3,15 +3,20 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/getsentry/sentry-go"
 	sentrygin "github.com/getsentry/sentry-go/gin"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
+	"github.com/go-playground/validator/v10"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
 	"github.com/csjony/gin-inventory-api/internal/inventory"
@@ -22,23 +27,28 @@ type Server struct {
 	store  *inventory.Store
 	logger *slog.Logger
 	demo   bool
+	keys   *Keys
 }
 
 // Option changes what the router offers beyond the API.
 type Option func(*Server)
 
-// WithDemo marks the public demo, so the web app can say the data is made up.
+// WithDemo marks the public demo: the web app says the data is made up, and no key is needed.
 func WithDemo(on bool) Option { return func(s *Server) { s.demo = on } }
+
+// WithKeys sets who may call the API. Without it, or the demo, every call is refused.
+func WithKeys(k *Keys) Option { return func(s *Server) { s.keys = k } }
 
 // NewRouter builds the HTTP handler. With sentryEnabled, panics and server errors are sent
 // to Sentry with the request attached.
 func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool, opts ...Option) *gin.Engine {
-	s := &Server{store: store, logger: logger}
+	s := &Server{store: store, logger: logger, keys: &Keys{}}
 	for _, o := range opts {
 		o(s)
 	}
 	r := gin.New()
-	r.Use(requestID(), accessLog(logger))
+	_ = r.SetTrustedProxies(nil) // nothing here reads the client's address
+	r.Use(requestID(), accessLog(logger), headers(), limits())
 	if sentryEnabled {
 		r.Use(sentrygin.New(sentrygin.Options{Repanic: true}))
 	}
@@ -52,30 +62,32 @@ func NewRouter(store *inventory.Store, logger *slog.Logger, sentryEnabled bool, 
 	r.GET("/", func(c *gin.Context) { c.FileFromFS("/", http.FS(web.FS)) })
 	r.StaticFS("/static", http.FS(web.FS))
 
-	v1 := r.Group("/v1")
-	v1.POST("/products", s.createProduct)
+	v1 := r.Group("/v1", s.signedIn())
+	sales, floor, manage := only(Sales), only(Warehouse), only()
+	v1.GET("/me", func(c *gin.Context) { c.JSON(http.StatusOK, caller(c)) })
+	v1.POST("/products", manage, s.createProduct)
 	v1.GET("/products", s.listProducts)
 	v1.GET("/products/:id", s.getProduct)
-	v1.PATCH("/products/:id", s.updateProduct)
-	v1.POST("/products/:id/stock", s.adjustStock)
+	v1.PATCH("/products/:id", manage, s.updateProduct)
+	v1.POST("/products/:id/stock", floor, s.adjustStock)
 	v1.GET("/products/:id/movements", s.movements)
-	v1.POST("/products/:id/count", s.countStock)
+	v1.POST("/products/:id/count", floor, s.countStock)
 	v1.GET("/products/:id/history", s.productHistory)
-	v1.POST("/orders", s.placeOrder)
+	v1.POST("/orders", sales, s.placeOrder)
 	v1.GET("/orders", s.listOrders)
 	v1.GET("/orders/:id", s.getOrder)
-	v1.POST("/orders/:id/status", s.setOrderStatus)
+	v1.POST("/orders/:id/status", only(Sales, Warehouse), s.setOrderStatus)
 	v1.GET("/stock", s.stockLevels)
-	v1.GET("/dashboard", s.dashboard)
+	v1.GET("/dashboard", manage, s.dashboard)
 	v1.GET("/suppliers", s.listSuppliers)
-	v1.POST("/suppliers", s.createSupplier)
+	v1.POST("/suppliers", manage, s.createSupplier)
 	v1.GET("/purchase-orders", s.listPOs)
-	v1.POST("/purchase-orders", s.createPO)
+	v1.POST("/purchase-orders", manage, s.createPO)
 	v1.GET("/purchase-orders/:id", s.getPO)
-	v1.POST("/purchase-orders/:id/submit", s.submitPO)
-	v1.POST("/purchase-orders/:id/receive", s.receivePO)
-	v1.POST("/purchase-orders/:id/cancel", s.cancelPO)
-	v1.GET("/reorder-suggestions", s.reorderSuggestions)
+	v1.POST("/purchase-orders/:id/submit", manage, s.submitPO)
+	v1.POST("/purchase-orders/:id/receive", floor, s.receivePO)
+	v1.POST("/purchase-orders/:id/cancel", manage, s.cancelPO)
+	v1.GET("/reorder-suggestions", manage, s.reorderSuggestions)
 	return r
 }
 
@@ -216,6 +228,8 @@ func (s *Server) updateProduct(c *gin.Context) {
 type adjustStockBody struct {
 	Delta  int64  `json:"delta" binding:"required"`
 	Reason string `json:"reason" binding:"required,max=200"`
+	// Version is the product as the caller read it; 0 skips the check.
+	Version int64 `json:"version" binding:"min=0"`
 }
 
 func (s *Server) adjustStock(c *gin.Context) {
@@ -227,7 +241,7 @@ func (s *Server) adjustStock(c *gin.Context) {
 	if !bind(c, &body) {
 		return
 	}
-	p, err := s.store.AdjustStock(c.Request.Context(), id, body.Delta, body.Reason)
+	p, err := s.store.AdjustStock(c.Request.Context(), id, body.Delta, body.Reason, body.Version)
 	if err != nil {
 		s.fail(c, err)
 		return
@@ -280,7 +294,7 @@ func (s *Server) placeOrder(c *gin.Context) {
 		s.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, order)
+	c.JSON(http.StatusCreated, seen(c, *order))
 }
 
 func (s *Server) listOrders(c *gin.Context) {
@@ -292,6 +306,9 @@ func (s *Server) listOrders(c *gin.Context) {
 	if err != nil {
 		s.fail(c, err)
 		return
+	}
+	for i := range orders {
+		orders[i] = seen(c, orders[i])
 	}
 	c.JSON(http.StatusOK, gin.H{"data": orders})
 }
@@ -306,7 +323,7 @@ func (s *Server) getOrder(c *gin.Context) {
 		s.fail(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, o)
+	c.JSON(http.StatusOK, seen(c, *o))
 }
 
 // fail maps domain errors to status codes. Anything unexpected is a 500, logged and sent to Sentry.
@@ -338,7 +355,12 @@ func (s *Server) fail(c *gin.Context, err error) {
 
 func bind(c *gin.Context, dst any) bool {
 	if err := c.ShouldBindJSON(dst); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body", "detail": err.Error()})
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "the request body is too large"})
+			return false
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body", "detail": explain(err)})
 		return false
 	}
 	return true
@@ -351,4 +373,52 @@ func pathID(c *gin.Context) (bson.ObjectID, bool) {
 		return id, false
 	}
 	return id, true
+}
+
+// explain says what's wrong with a body in the API's words, not in Go's.
+func explain(err error) string {
+	var fields validator.ValidationErrors
+	var wrong *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &wrong):
+		return wrong.Field + " must be a " + jsonKind(wrong.Type.Kind())
+	case errors.As(err, &fields):
+		out := make([]string, len(fields))
+		for i, f := range fields {
+			_, path, _ := strings.Cut(f.Namespace(), ".")
+			out[i] = path + " " + map[string]string{
+				"required": "is required", "email": "must be an email address",
+				"max": "must be at most " + f.Param(), "min": "must be at least " + f.Param(),
+				"oneof": "must be one of " + f.Param(),
+			}[f.Tag()]
+		}
+		return strings.Join(out, "; ")
+	default:
+		return "the body must be valid JSON"
+	}
+}
+
+func jsonKind(k reflect.Kind) string {
+	switch k {
+	case reflect.String:
+		return "string"
+	case reflect.Int64, reflect.Float64:
+		return "number"
+	case reflect.Bool:
+		return "boolean"
+	case reflect.Slice:
+		return "list"
+	default:
+		return "JSON object"
+	}
+}
+
+func init() {
+	// Validation errors name fields the way the JSON does.
+	if v, ok := binding.Validator.Engine().(*validator.Validate); ok {
+		v.RegisterTagNameFunc(func(f reflect.StructField) string {
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			return name
+		})
+	}
 }

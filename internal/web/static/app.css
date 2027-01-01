@@ -1,8 +1,9 @@
-:root { --bg: #f7f5f2; --panel: #fff; --line: #ebe6df; --text: #1c1917; --muted: #78716c; --brand: #b45309; --brand-dark: #92400e; --brand-soft: #fef3e2; --ok: #047857; --ok-soft: #ecfdf5; --warn: #b45309; --warn-soft: #fffbeb; --bad: #b91c1c; --bad-soft: #fef2f2; --side: #1c1917; --blue: #2563eb; }
+:root { --bg: #f7f5f2; --panel: #fff; --line: #ebe6df; --text: #1c1917; --muted: #6b645e; --brand: #b45309; --brand-dark: #92400e; --brand-soft: #fef3e2; --ok: #047857; --ok-soft: #ecfdf5; --warn: #b45309; --warn-soft: #fffbeb; --bad: #b91c1c; --bad-soft: #fef2f2; --side: #1c1917; --blue: #2563eb; }
 [hidden] { display: none !important; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
 a { color: var(--brand); text-decoration: none; }
+.item a, .muted a, p a, .banner a { text-decoration: underline; text-underline-offset: 2px; }
 .banner { background: #292524; color: #e7e5e4; font-size: 12.5px; text-align: center; padding: 6px 12px; } .banner a { color: #fdba74; }
 .muted { color: var(--muted); } .small { font-size: 12.5px; } .mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12.5px; }
 .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -13,7 +14,7 @@ a { color: var(--brand); text-decoration: none; }
 #nav { display: grid; gap: 2px; } #nav a { color: #d6d3d1; padding: 8px 10px; border-radius: 8px; display: flex; gap: 10px; align-items: center; }
 #nav a i { font-style: normal; width: 18px; height: 18px; display: inline-flex; opacity: .8; } #nav a.on i { opacity: 1; } #nav a:hover { background: #292524; } #nav a.on { background: #44403c; color: #fff; }
 .pill { margin-left: auto; background: #57534e; color: #fff; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; } .pill.warn { background: #b45309; }
-.side-foot { margin-top: auto; color: #78716c; font-size: 12px; padding: 0 10px; line-height: 1.6; }
+.side-foot { margin-top: auto; color: #a8a29e; font-size: 12px; padding: 0 10px; line-height: 1.6; }
 .main { min-width: 0; }
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 20px 28px 8px; } .top h1 { margin: 0; font-size: 22px; letter-spacing: -.01em; } .top p { margin: 2px 0 0; }
 .actions { display: flex; gap: 8px; }
@@ -30,8 +31,8 @@ main#view { padding: 12px 28px 48px; }
 .panel h2 { font-size: 15px; margin: 0 0 12px; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; } .panel h2 small { font-weight: 400; color: var(--muted); font-size: 12.5px; }
 .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; } .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; } .grid2e { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 @media (max-width: 1250px) { .cards { grid-template-columns: repeat(3, 1fr); } .grid2, .grid3, .grid2e { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .shell { grid-template-columns: 1fr; } .side { display: none; } }
-svg.chart { width: 100%; display: block; } svg.chart text { font-size: 11px; fill: #a8a29e; }
+
+svg.chart { width: 100%; display: block; } svg.chart text { font-size: 11px; fill: #6b645e; }
 .legend { display: flex; gap: 16px; font-size: 12.5px; color: var(--muted); margin-top: 6px; } .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
 .bars { display: grid; gap: 9px; } .bar-row { display: grid; grid-template-columns: 120px 1fr 72px; gap: 10px; align-items: center; font-size: 13px; }
 .bar-track { background: #f2efea; border-radius: 6px; height: 8px; overflow: hidden; } .bar-fill { height: 100%; border-radius: 6px; background: var(--brand); }
@@ -69,3 +70,28 @@ input.qty { width: 74px; font: inherit; padding: 5px 8px; border: 1px solid var(
 .daystats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line, #ece7e1); }
 .daystats span { display: block; font-size: 12.5px; color: var(--muted); } .daystats b { font-size: 18px; font-weight: 600; } .daystats small { color: var(--muted); margin-left: 6px; }
 .item .icon svg { display: block; }
+
+/* What a key without the manager role can't do isn't offered. */
+.limited #new-product, .limited #new-sup, .limited [data-a="edit"] { display: none; }
+
+/* Phones: the side bar becomes a row along the top, and tables keep the columns that matter.
+   A tap on a row still opens everything. */
+@media (max-width: 760px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .side { position: sticky; top: 0; z-index: 30; height: auto; padding: 10px 12px 8px; }
+  .brand { padding: 0 2px 8px; } .logo { width: 28px; height: 28px; } .brand small { display: inline; } .side-foot { display: none; }
+  #nav { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; } #nav::-webkit-scrollbar { display: none; }
+  #nav a { flex: none; padding: 8px 11px; } .pill { margin-left: 0; }
+  .top { padding: 16px 16px 6px; } main#view { padding: 10px 16px 40px; }
+  .cards { grid-template-columns: 1fr 1fr; } .kpi .value { font-size: 20px; }
+  .toolbar input[type=search] { width: 100%; } .spacer { display: none; }
+  .panel { padding: 14px; } .panel:has(> table.t) { overflow-x: auto; }
+  .panel h2 { flex-wrap: wrap; }
+  .t td, .t th { padding: 9px 7px; }
+  .stock-t :is(th, td):is(:nth-child(2), :nth-child(5), :nth-child(7), :nth-child(8), :nth-child(9)) { display: none; }
+  .orders-t :is(th, td):is(:nth-child(2), :nth-child(4), :nth-child(5)) { display: none; } .orders-t td:nth-child(3) { overflow-wrap: anywhere; }
+  .reorder-t :is(th, td):is(:nth-child(3), :nth-child(4)) { display: none; }
+  .pos-t :is(th, td):is(:nth-child(3), :nth-child(5), :nth-child(6)) { display: none; }
+  .level { min-width: 76px; }
+  .facts { grid-template-columns: 1fr 1fr; } .drawer-card { padding: 16px 14px 32px; } .fields { grid-template-columns: 1fr; }
+}

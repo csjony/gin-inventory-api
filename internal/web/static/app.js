@@ -19,10 +19,27 @@ function ago(v) {
 const plural = (n, one, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
 async function api(path, { method = 'GET', body, headers = {} } = {}) {
-  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: body ? JSON.stringify(body) : undefined });
+  const key = sessionStorage.getItem('key');
+  const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', ...(key && { Authorization: `Bearer ${key}` }), ...headers }, body: body ? JSON.stringify(body) : undefined });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401) signIn(Boolean(key));
   if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { status: r.status, data });
   return data;
+}
+
+// Outside the demo, the app needs an API key. It's kept for this tab only.
+async function signIn(wrong) {
+  if (signIn.open) return;
+  signIn.open = true;
+  sessionStorage.removeItem('key');
+  let f = null;
+  while (!f) {
+    f = await modal(`<form><h3>Sign in</h3><p class="muted" style="margin:0">${wrong ? 'That key isn’t known. ' : ''}Enter the API key you were given. This tab keeps it until you close it.</p>
+      <div class="fields"><label class="f">API key <input name="key" type="password" required autocomplete="off" spellcheck="false"></label></div>
+      <div class="row"><button class="btn primary">Sign in</button></div></form>`);
+  }
+  sessionStorage.setItem('key', f.get('key').trim());
+  location.reload();
 }
 
 function toast(text) {
@@ -91,7 +108,7 @@ const ICON = {
 
 // ---------- charts (plain SVG) ----------
 function barChart(points, { value, label, height = 220, color = '#d97706', format = num, line }) {
-  const W = 720, H = height, pad = 40, padR = line ? 30 : 0, bw = (W - pad - padR) / points.length;
+  const W = innerWidth < 760 ? innerWidth - 62 : 720, H = height, pad = 40, padR = line ? 30 : 0, bw = (W - pad - padR) / points.length;
   const max = Math.max(1, ...points.map(value)) * 1.1;
   const lmax = line ? Math.max(1, ...points.map(line.value)) * 1.1 : 1;
   const grid = [0, 0.5, 1].map((f) => `<line x1="${pad}" x2="${W - padR}" y1="${H - 22 - (H - 30) * f}" y2="${H - 22 - (H - 30) * f}" stroke="#f0ebe4"/><text x="0" y="${H - 18 - (H - 30) * f}">${esc(format(max * f))}</text>${line ? `<text x="${W}" y="${H - 18 - (H - 30) * f}" text-anchor="end">${Math.round(lmax * f)}</text>` : ''}`).join('');
@@ -164,7 +181,7 @@ function movementItem(m, withProduct = false) {
   const [label, tone] = KIND[m.kind] || [m.kind, ''];
   return `<div class="item"><span class="icon ${m.delta > 0 ? 'ok' : tone}">${m.delta > 0 ? '+' : '−'}</span>
     <div><b>${withProduct ? esc(m.name) : esc(label)}</b> <span class="${m.delta > 0 ? 'up' : ''}" style="color:${m.delta > 0 ? 'var(--ok)' : 'var(--text)'}">${m.delta > 0 ? '+' : ''}${m.delta}</span>
-    <div class="meta">${withProduct ? `${esc(label)} · ` : ''}${esc(m.reason)} · ${num(m.stock_after)} left</div></div><span class="meta">${esc(ago(m.at))}</span></div>`;
+    <div class="meta">${withProduct ? `${esc(label)} · ` : ''}${esc(m.reason)} · ${num(m.stock_after)} left${m.by && m.by !== 'demo' ? ` · by ${esc(m.by)}` : ''}</div></div><span class="meta">${esc(ago(m.at))}</span></div>`;
 }
 
 function bindGo() { view.querySelectorAll('[data-go]').forEach((r) => r.addEventListener('click', () => (location.hash = r.dataset.go))); }
@@ -186,7 +203,7 @@ async function stock(openId) {
       <div class="chips">${[['', 'All'], ...cats.map((c) => [c, c])].map(([v, l]) => `<button class="chip ${stockFilter.cat === v ? 'on' : ''}" data-cat="${esc(v)}">${esc(l)}</button>`).join('')}</div>
       <span class="spacer"></span>
       <div class="chips"><button class="chip ${stockFilter.status === 'low' ? 'on' : ''}" data-status="low">To reorder<b>${counts.low}</b></button><button class="chip ${stockFilter.status === 'reordered' ? 'on' : ''}" data-status="reordered">Reordered<b>${counts.reordered}</b></button><button class="chip ${stockFilter.status === 'out' ? 'on' : ''}" data-status="out">Sold out<b>${counts.out}</b></button></div></div>
-    <div class="panel" style="padding:4px 8px"><table class="t"><thead><tr><th>Product</th><th>Category</th><th>Stock</th><th></th><th class="num">Sold, 30 days</th><th class="num">Lasts</th><th class="num">On order</th><th class="num">Price</th><th class="num">Margin</th></tr></thead>
+    <div class="panel" style="padding:4px 8px"><table class="t stock-t"><thead><tr><th>Product</th><th>Category</th><th>Stock</th><th>Status</th><th class="num">Sold, 30 days</th><th class="num">Lasts</th><th class="num">On order</th><th class="num">Price</th><th class="num">Margin</th></tr></thead>
       <tbody>${rows.map((l) => { const p = l.product; return `<tr class="click" data-go="#/stock/${p.id}">
         <td class="prod"><b>${esc(p.name)}</b><span>${esc(p.sku)} · bin ${esc(p.bin || '—')}</span></td><td class="muted">${esc(p.category)}</td>
         <td>${levelBar(l)}</td><td>${stockBadge(l)}</td><td class="num">${num(l.sold_30d)}</td><td class="num">${daysLeft(l)}</td>
@@ -216,7 +233,7 @@ async function openProduct(id, levels) {
       <div class="fields"><label class="f">Change <input name="delta" type="number" required placeholder="-2 or 12"></label><label class="f">Reason <input name="reason" required maxlength="200" placeholder="Damaged in the shop"></label></div>
       <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Save</button></div></form>`);
     if (!f) return;
-    try { await api(`/v1/products/${id}/stock`, { method: 'POST', body: { delta: Number(f.get('delta')), reason: f.get('reason') } }); toast('Stock updated'); refresh(); } catch (e) { toast(e.data?.available !== undefined ? `Only ${e.data.available} in stock` : e.message); }
+    try { await api(`/v1/products/${id}/stock`, { method: 'POST', body: { delta: Number(f.get('delta')), reason: f.get('reason'), version: p.version } }); toast('Stock updated'); refresh(); } catch (e) { toast(e.data?.available !== undefined ? `Only ${e.data.available} in stock` : e.message); }
   };
   card.querySelector('[data-a="count"]').onclick = async () => {
     const f = await modal(`<form><h3>Record a count</h3><p class="muted" style="margin:0">What's on the shelf becomes the stock. The system says <b>${num(p.stock)}</b>.</p>
@@ -268,7 +285,7 @@ async function orders(openId) {
   view.innerHTML = `
     <div class="toolbar"><div class="chips">${tabs.map(([v, l, n]) => `<button class="chip ${orderTab === v ? 'on' : ''}" data-tab="${v}">${l}${n !== undefined ? `<b>${n}</b>` : ''}</button>`).join('')}</div>
       <span class="spacer"></span>${orderTab === 'placed' && data.length ? '<button class="btn" id="pack-all">Mark all packed</button>' : ''}${orderTab === 'packed' && data.length ? '<button class="btn" id="ship-all">Mark all shipped</button>' : ''}</div>
-    <div class="panel" style="padding:4px 8px"><table class="t"><thead><tr><th>Order</th><th>Placed</th><th>Customer</th><th>Channel</th><th>Items</th><th class="num">Total</th><th>Status</th></tr></thead>
+    <div class="panel" style="padding:4px 8px"><table class="t orders-t"><thead><tr><th>Order</th><th>Placed</th><th>Customer</th><th>Channel</th><th>Items</th><th class="num">Total</th><th>Status</th></tr></thead>
       <tbody>${data.map((o) => `<tr class="click" data-go="#/orders/${o.id}"><td style="white-space:nowrap"><b>${esc(o.number)}</b></td><td style="white-space:nowrap">${esc(time(o.created_at))}</td><td>${esc(o.customer_email)}</td>
         <td><span class="badge">${esc({ web: 'Online', shop: 'Café', wholesale: 'Wholesale' }[o.channel] || o.channel)}</span></td>
         <td class="muted">${esc(o.lines.map((l) => `${l.quantity}× ${l.name || l.sku}`).join(', '))}</td><td class="num"><b>${eur(o.total_cents)}</b></td><td>${badge(o.status)}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No orders here.</td></tr>'}</tbody></table></div>`;
@@ -327,11 +344,11 @@ async function purchasing(openId) {
     <div class="panel"><h2>Reorder now <small>stock plus what's on order is at or below the reorder point</small></h2>
       ${sugg.data.map((g, gi) => `<div style="margin-bottom:14px"><div class="toolbar" style="margin-bottom:6px"><b>${esc(g.supplier?.name || 'No supplier')}</b>${g.supplier ? `<span class="muted small">delivers in ${g.supplier.lead_time_days} days</span>` : ''}<span class="spacer"></span><span class="muted">${eur(g.total_cents)}</span>
           ${g.supplier ? `<button class="btn" data-draft="${gi}">Save as draft</button><button class="btn primary" data-send="${gi}">Send purchase order</button>` : ''}</div>
-        <table class="t"><thead><tr><th>Product</th><th class="num">In stock</th><th class="num">On order</th><th class="num">Sold, 30 days</th><th class="num">Lasts</th><th class="num">Order</th></tr></thead><tbody>
+        <table class="t reorder-t"><thead><tr><th>Product</th><th class="num">In stock</th><th class="num">On order</th><th class="num">Sold, 30 days</th><th class="num">Lasts</th><th class="num">Order</th></tr></thead><tbody>
         ${g.lines.map((l, li) => `<tr><td class="prod"><b>${esc(l.product.name)}</b><span>${esc(l.product.sku)}</span></td><td class="num">${num(l.product.stock)}</td><td class="num">${num(l.inbound)}</td><td class="num">${num(l.sold_30d)}</td>
-          <td class="num">${l.product.stock === 0 ? '<span class="badge bad">sold out</span>' : l.days_left < 0 ? '—' : `${Math.round(l.days_left)} days`}</td><td class="num"><input class="qty" type="number" min="0" value="${l.suggest}" data-g="${gi}" data-l="${li}"></td></tr>`).join('')}</tbody></table></div>`).join('') || '<p class="empty">Nothing needs reordering.</p>'}
+          <td class="num">${l.product.stock === 0 ? '<span class="badge bad">sold out</span>' : l.days_left < 0 ? '—' : `${Math.round(l.days_left)} days`}</td><td class="num"><input class="qty" type="number" min="0" aria-label="Units of ${esc(l.product.name)} to order" value="${l.suggest}" data-g="${gi}" data-l="${li}"></td></tr>`).join('')}</tbody></table></div>`).join('') || '<p class="empty">Nothing needs reordering.</p>'}
     </div>
-    <div class="panel" style="padding:4px 8px"><table class="t"><thead><tr><th>Purchase order</th><th>Supplier</th><th>Created</th><th>Expected</th><th>Received</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>
+    <div class="panel" style="padding:4px 8px"><table class="t pos-t"><thead><tr><th>Purchase order</th><th>Supplier</th><th>Created</th><th>Expected</th><th>Received</th><th class="num">Total</th><th>Status</th></tr></thead><tbody>
       ${pos.data.map((po) => { const q = po.lines.reduce((a, l) => a + l.quantity, 0), r = po.lines.reduce((a, l) => a + l.received, 0); return `<tr class="click" data-go="#/purchasing/${po.id}">
         <td style="white-space:nowrap"><b>${esc(po.number)}</b></td><td>${esc(po.supplier_name)}</td><td>${esc(date(po.created_at))}</td>
         <td>${po.expected_at ? esc(date(po.expected_at)) : '—'} ${overdue(po) ? '<span class="badge bad">late</span>' : ''}</td>
@@ -357,7 +374,7 @@ async function openPO(id) {
     <div class="facts"><div><span>Created</span><b style="font-size:13.5px">${esc(date(po.created_at))}</b></div><div><span>Sent</span><b style="font-size:13.5px">${po.ordered_at ? esc(date(po.ordered_at)) : '—'}</b></div><div><span>Expected</span><b style="font-size:13.5px">${po.expected_at ? esc(date(po.expected_at)) : '—'}</b></div><div><span>Total</span><b style="font-size:13.5px">${eur(po.total_cents)}</b></div></div>
     <div class="panel"><table class="t"><thead><tr><th>Product</th><th class="num">Ordered</th><th class="num">Received</th><th class="num">Cost</th>${receiving ? '<th class="num">Arrived now</th>' : ''}</tr></thead><tbody>
       ${po.lines.map((l) => `<tr><td class="prod"><b>${esc(l.name)}</b><span>${esc(l.sku)}</span></td><td class="num">${l.quantity}</td><td class="num">${l.received === l.quantity ? `<span class="badge ok">${l.received}</span>` : l.received}</td><td class="num">${eur(l.cost_cents)}</td>
-        ${receiving ? `<td class="num"><input class="qty" type="number" min="0" max="${l.quantity - l.received}" value="${l.quantity - l.received}" data-p="${l.product_id}"></td>` : ''}</tr>`).join('')}</tbody></table></div>
+        ${receiving ? `<td class="num"><input class="qty" type="number" min="0" aria-label="Units of ${esc(l.name)} that arrived" max="${l.quantity - l.received}" value="${l.quantity - l.received}" data-p="${l.product_id}"></td>` : ''}</tr>`).join('')}</tbody></table></div>
     <div class="row" style="justify-content:flex-start">
       ${po.status === 'draft' ? '<button class="btn primary" data-a="submit">Send to supplier</button>' : ''}
       ${receiving ? '<button class="btn primary" data-a="receive">Book in what arrived</button>' : ''}
@@ -369,7 +386,7 @@ async function openPO(id) {
   card.querySelector('[data-a="receive"]')?.addEventListener('click', () => {
     const lines = Object.fromEntries([...card.querySelectorAll('input[data-p]')].map((i) => [i.dataset.p, Number(i.value)]).filter(([, v]) => v > 0));
     if (!Object.keys(lines).length) return toast('Nothing to book in');
-    act('receive', { lines }, 'Booked in; the stock is on the shelf');
+    act('receive', { lines, version: po.version }, 'Booked in; the stock is on the shelf');
   });
 }
 
@@ -460,9 +477,12 @@ async function route() {
   if (page !== route.last) window.scrollTo(0, 0);
   route.last = page;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === nav));
+  document.querySelector('#nav a.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   try { await fn(id); } catch (e) { view.innerHTML = `<div class="panel"><p style="color:var(--bad)">${esc(e.message)}</p></div>`; }
 }
+let manager = true;
 async function refreshBadges() {
+  if (!manager) return;
   try {
     const [d, s] = await Promise.all([api('/v1/dashboard'), api('/v1/reorder-suggestions')]);
     $('nav-pack').textContent = d.to_pack; $('nav-pack').hidden = !d.to_pack;
@@ -474,6 +494,15 @@ window.addEventListener('hashchange', route);
 (async () => {
   const cfg = await api('/config').catch(() => ({}));
   if (cfg.demo) { $('banner').hidden = false; $('shop-name').textContent = 'Northbeam Coffee'; }
+  else {
+    const me = await api('/v1/me').catch(() => null);
+    if (!me) return;
+    $('shop-name').textContent = `${me.name} · ${me.role}`;
+    manager = me.role === 'manager';
+    document.body.classList.toggle('limited', !manager);
+    if (!manager) document.querySelectorAll('[data-view="home"],[data-view="lab"]').forEach((a) => (a.hidden = true));
+    if (!manager && !location.hash.slice(2)) location.hash = '#/stock';
+  }
   route();
   refreshBadges();
 })();
